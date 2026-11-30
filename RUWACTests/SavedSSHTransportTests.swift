@@ -125,6 +125,8 @@ final class SavedSSHTransportTests: XCTestCase {
                              window: "window_" + String(repeating: "1", count: 32), ended: false)
         let text = "plain ž\nsecond line"
         XCTAssertNotNil(TerminalInput.bracketed(text))
+        let combining = try XCTUnwrap(TerminalInput.bracketed("\u{0301} ž\nsecond line"))
+        XCTAssertTrue(TerminalInput.isBracketed(combining))
         XCTAssertNil(TerminalInput.bracketed("bad\u{1B}[201~"))
         XCTAssertNil(TerminalInput.bracketed(String(repeating: "é", count: 16_385)))
         for (username, expected) in [

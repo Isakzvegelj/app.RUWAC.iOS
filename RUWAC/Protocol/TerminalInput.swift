@@ -52,9 +52,13 @@ enum TerminalInput: Equatable, Sendable {
     }
 
     static func isBracketed(_ text: String) -> Bool {
-        guard text.hasPrefix(pasteStart), text.hasSuffix(pasteEnd),
-              text.utf8.count >= pasteStart.utf8.count + pasteEnd.utf8.count else { return false }
-        let body = String(text.dropFirst(pasteStart.count).dropLast(pasteEnd.count))
+        // A leading combining scalar can be part of the same Character as the final "~".
+        let bytes = text.utf8
+        let prefix = pasteStart.utf8
+        let suffix = pasteEnd.utf8
+        guard bytes.count >= prefix.count + suffix.count,
+              bytes.starts(with: prefix), bytes.reversed().starts(with: suffix.reversed()) else { return false }
+        let body = String(decoding: bytes.dropFirst(prefix.count).dropLast(suffix.count), as: UTF8.self)
         return bracketed(body) == text
     }
 }
@@ -82,11 +86,12 @@ enum TerminalKey: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum TerminalInputError: LocalizedError, Equatable {
-    case targetChanged, invalidDraft, deliveryUncertain
+    case targetChanged, processReplaced, invalidDraft, deliveryUncertain
 
     var errorDescription: String? {
         switch self {
         case .targetChanged: "The terminal or its foreground process changed. Reconnect and verify the target."
+        case .processReplaced: "This pane’s process was replaced. Go back and choose the terminal again."
         case .invalidDraft: "Enter plain text under 32 KiB. Only tabs and line breaks are allowed as control characters."
         case .deliveryUncertain: "Input may have reached the terminal. Check the output before sending anything else."
         }
