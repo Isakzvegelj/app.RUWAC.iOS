@@ -5,15 +5,18 @@ struct PaneDictationTests {
     @MainActor @Test func restoringTranscriptRequiresTheSameBookmarkRouteAndPaneProcess() {
         let drafts = PaneTranscripts()
         let host = SavedHost(name: "Host", hostname: "node", username: "test", socket: "/tmp/é")
-        func job(_ started: UInt64, pane: String = "pane") -> TerminalJob {
+        func job(_ started: UInt64, pane: String = "pane", foregroundPID: Int = 43, command: String = "agent-é") -> TerminalJob {
             TerminalJob(session: "session", window: "window", pane: pane, pid: 42, started: started,
-                        phase: "running", ended: false, foreground: .init(pid: 43, command: "agent"))
+                        phase: "running", ended: false, foreground: .init(pid: foregroundPID, command: command))
         }
         let original = job(1)
         drafts.save("review me", host: host, job: original)
         #expect(drafts.transcript(host: host, job: original) == "review me")
         #expect(drafts.transcript(host: host, job: job(2)).isEmpty)
         #expect(drafts.transcript(host: host, job: job(1, pane: "other")).isEmpty)
+        #expect(drafts.transcript(host: host, job: job(1, foregroundPID: 44)).isEmpty)
+        #expect(drafts.transcript(host: host, job: job(1, command: "agent-e\u{301}")).isEmpty)
+        #expect(PaneTranscripts().transcript(host: host, job: original).isEmpty)
         var changed = host
         changed.socket = "/tmp/e\u{301}"
         #expect(drafts.transcript(host: changed, job: original).isEmpty)
