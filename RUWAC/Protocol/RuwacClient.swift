@@ -118,13 +118,15 @@ struct RuwacClient: Sendable {
         return try reply.outcome.get()
     }
 
-    func openThreadPicker(_ provider: ThreadProvider, in session: RuwacSession, operation: UUID) async throws -> RuwacPane {
-        let sessions = try await sessions()
+    func openThreadPicker(_ provider: ThreadProvider, in session: RuwacSession, operation: UUID,
+                          thread: AgentThread? = nil) async throws -> RuwacPane {
+        guard thread?.isValid != false else { throw ThreadPickerError.threadChanged }
+        let sessions = try await self.sessions()
         guard sessions.contains(where: { $0.id == session.id }) else { throw ThreadPickerError.sessionChanged }
         let opened: ThreadPickerResult
         do {
             opened = try await request(.openPicker, .init(session: session.id, name: provider.windowTitle,
-                                                          argv: provider.arguments), operation: operation.uuidString)
+                                                          argv: thread?.arguments(for: provider) ?? provider.arguments), operation: operation.uuidString)
             guard opened.window.wholeMatch(of: /window_[0-9a-fA-F]{32}/) != nil,
                   opened.pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil, opened.pid > 0 else {
                 throw WireError.invalidReply
@@ -263,7 +265,7 @@ enum WireError: LocalizedError, Equatable {
     }
 }
 
-private struct Reply<Value: Decodable>: Decodable {
+struct Reply<Value: Decodable>: Decodable {
     let version: Int
     let id: String
     let outcome: Result<Value, RPCError>
