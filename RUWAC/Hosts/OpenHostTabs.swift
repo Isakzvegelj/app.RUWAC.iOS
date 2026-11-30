@@ -1,25 +1,21 @@
 import Foundation
-import SwiftUI
-
-private struct ConnectionTabActiveKey: EnvironmentKey {
-    static let defaultValue = true
-}
-
-extension EnvironmentValues {
-    var connectionTabActive: Bool {
-        get { self[ConnectionTabActiveKey.self] }
-        set { self[ConnectionTabActiveKey.self] = newValue }
-    }
-}
 
 struct HostTabIdentity: Hashable {
-    let host: SavedHost
+    let id: String
+    let hostname: String
+    let port: Int
+    let fingerprint: String
+    let authentication: HostAuthentication
     let socket: Data
     let executable: Data
     let username: Data
 
     init(_ host: SavedHost) {
-        self.host = host
+        id = host.id
+        hostname = host.hostname
+        port = host.port
+        fingerprint = host.fingerprint
+        authentication = host.auth
         socket = Data(host.socket.utf8)
         executable = Data(host.executable.utf8)
         username = Data(host.username.utf8)

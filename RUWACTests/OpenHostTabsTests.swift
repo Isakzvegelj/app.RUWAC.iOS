@@ -13,6 +13,19 @@ struct OpenHostTabsTests {
         #expect(tabs.ids.isEmpty)
     }
 
+    @Test func renamingOrRegroupingAHostKeepsItsOpenWorkspace() {
+        let host = SavedHost(name: "Work", hostname: "node", username: "user")
+        var edited = host
+        edited.name = "Workshop"
+        edited.group = "Lab"
+        #expect(HostTabIdentity(host) == HostTabIdentity(edited))
+        edited.auth = .phoneKey
+        #expect(HostTabIdentity(host) != HostTabIdentity(edited))
+        edited = host
+        edited.port += 1
+        #expect(HostTabIdentity(host) != HostTabIdentity(edited))
+    }
+
     @Test func changedEndpointInvalidatesTheWorkspaceEvenForByteDistinctSocketNames() {
         let original = SavedHost(name: "Host", hostname: "node", username: "user", socket: "/tmp/é")
         var changed = original
