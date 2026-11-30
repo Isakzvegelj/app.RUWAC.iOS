@@ -16,7 +16,7 @@ release version.
 | --- | --- | --- |
 | Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. | Editing/removing saved metadata, job metadata, searchable agent inventory and connection tabs. |
 | Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. | Auto-refresh, follow mode, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
-| Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot and keeps its color setting when dismissed. | Refresh within fullscreen and restoration of its scroll position. Connection and input controls depend on live transport. |
+| Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot. Manual refresh keeps the color setting. | Refresh within fullscreen and restoration of its scroll position. Connection and input controls depend on live transport. |
 | Reconnect | Each saved-host discovery uses a bounded SSH connection and retains the configured executable and socket. | Reattach to the same engine and opaque session/window/pane IDs. Preserve drafts across disconnect and compare process identity before enabling input. |
 | Saved Codex/Claude threads | Pending. | Add searchable, paged metadata. Explicit resume must resolve the exact thread ID and folder, preserve the current pane, and handle reuse or refusal. Keep internal reviews unresumable. |
 | Explicit input, images and files | Observation only. | Bind confirmation to the exact pane and live foreground identity. Cover text, Enter, key shortcuts, prompt pickers and explicit new-window creation. Support image selection from Files or clipboard, preview the normalized image, stage it privately over pinned SSH, check Codex capability and acknowledgement, and require inspection after uncertain delivery. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
@@ -64,7 +64,7 @@ A portable import can include the connection metadata fields
 }
 ```
 
-SwiftUI owns local navigation and selection. On iPad the Hosts list can sit beside the selected host. On iPhone the same flow uses stacked navigation. A typed read-only client owns protocol v0 and uses a fixture or a saved-host transport. The SSH transport accepts `session.list` with empty parameters and `window.list` or `pane.list` with one valid session ID. It submits JSON over stdin to the saved Linux `ruwac [--socket …] request` command, which forwards to the existing same-UID Unix socket. The command receives a quoted executable and socket, and stdout is bounded and checked for response correlation. Each request uses its own pinned SSH exec channel. For password hosts, the selected session's two reads share the password entered for that load. Discovery uses one engine at a time and leaves daemon startup, terminal attachment and terminal input outside the transport.
+SwiftUI owns local navigation and selection. On iPad the Hosts list can sit beside the selected host. On iPhone the same flow uses stacked navigation. A typed read-only client owns protocol v0 and uses a fixture or a saved-host transport. The SSH transport accepts `session.list` with empty parameters and `window.list` or `pane.list` with one valid session ID. It accepts `pane.capture` for one pane ID, 200 lines and the active buffer. It submits JSON over stdin to the saved Linux `ruwac [--socket …] request` command, which forwards to the existing same-UID Unix socket. The command receives a quoted executable and socket, and stdout is bounded and checked for response correlation. Each request uses its own pinned SSH exec channel. For password hosts, the selected session's two reads share the password entered for that load. Discovery uses one engine at a time and leaves daemon startup, terminal attachment and terminal input outside the transport.
 
 Android 0.2.14 reuses existing daemons and offers a Sessions picker. iOS opens a read-only inventory for the selected saved-host session and captures output for the selected pane. Linux 0.4.93 updates output subscription handling. The iOS client uses manual snapshots through the raw `request` path, which still uses the configured socket or the current read route.
 
@@ -173,3 +173,14 @@ The fixture recorded zero authentication attempts for the changed-key case.
 | --- | --- | --- | --- |
 | iPhone 17 Pro | 20 passed | 8 passed | `TestResults/20261129T091352Z.xcresult` |
 | iPad Pro 13-inch (M5) | 20 passed | 8 passed | `WindowPane-iPad/TestResults/20261129T091408Z.xcresult` |
+
+Saved-host pane output passed on both simulators on 2026-11-30. The fixture
+covered ANSI capture, legacy plain-text fallback, stale and mismatched panes,
+and the active-buffer line limit. The UI tests opened a running pane and
+verified that refreshing its snapshot preserved the color preference. The
+acknowledged SSH requests were limited to discovery and capture.
+
+| iOS 26.5 simulator | Unit and transport tests | UI tests | Result bundle under `/app/app.RUWAC.iOS/.artifacts` |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 21 passed | 8 passed | `TestResults/20261130T010007Z.xcresult` |
+| iPad Pro 13-inch (M5) | 21 passed | 8 passed | `WindowPane-iPad/TestResults/20261130T010315Z.xcresult` |
