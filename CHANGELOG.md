@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.14i2 - 2026-11-30 - ios
+- Added the RUWAC app icon for iPhone, iPad, and TestFlight using the Android app's terminal artwork.
+
 ## v0.2.14i1 - 2026-11-30 - ios
 - Added read-only pane snapshots for saved hosts, with manual refresh and
   fullscreen viewing over pinned SSH.
