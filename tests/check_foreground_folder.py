@@ -1,4 +1,5 @@
 """Verify the foreground identity data delivered by the released Linux daemon."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,11 @@ import tempfile
 import time
 import uuid
 
-binary = Path(sys.argv[1]).resolve(strict=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--frontend", type=Path, help="Also execute the Swift client against the observed job records.")
+args = parser.parse_args()
+binary = args.binary.resolve(strict=True)
 with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
     root = Path(temp)
     address = root / "engine.sock"
@@ -49,16 +54,24 @@ input()
                 job = rpc("job.query", {"pane": target["pane"]})
                 foreground = job.get("foreground") or {}
                 if foreground.get("cwd") == str(expected):
-                    return job["pid"], job["started_ms"], foreground
+                    return job
                 time.sleep(.03)
             raise AssertionError("Daemon did not report the fixture process in its expected folder")
 
         before = observe(first)
         trigger.touch()
         after = observe(second)
-        assert before[:2] == after[:2]
-        assert before[2]["pid"] == after[2]["pid"] and before[2]["command"] == after[2]["command"]
-        assert os.fsencode(before[2]["cwd"]) != os.fsencode(after[2]["cwd"])
+        assert (before["pid"], before["started_ms"]) == (after["pid"], after["started_ms"])
+        assert all(before["foreground"][key] == after["foreground"][key] for key in ("pid", "command"))
+        assert os.fsencode(before["foreground"]["cwd"]) != os.fsencode(after["foreground"]["cwd"])
+        if args.frontend:
+            (root / "before.json").write_text(json.dumps(before))
+            (root / "after.json").write_text(json.dumps(after))
+            subprocess.run([args.frontend.resolve(strict=True), "-interpret", "-swift-version", "6",
+                            "-module-cache-path", root / "modules", "tests/swift_foreground/main.swift",
+                            "RUWAC/Protocol/RuwacClient.swift", "RUWAC/Protocol/TerminalInput.swift"],
+                           env=dict(os.environ, RUWAC_JOB_RECORDS=temp), check=True, timeout=60)
+            print("Swift rejected the changed working directory before issuing terminal input.")
         print("Same live PTY and foreground process reported two byte-distinct Linux folder names.")
     finally:
         daemon.terminate()
