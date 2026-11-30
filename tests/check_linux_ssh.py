@@ -1,0 +1,100 @@
+"""Build and run the app's SSH transport XCTest suite on Linux with Swift 6 and Paramiko."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_FILES = ["Hosts/SavedHost.swift", "Protocol/TerminalInput.swift", "Protocol/RuwacClient.swift",
+             "Protocol/SavedThreads.swift", "Protocol/SavedSSHTransport.swift"]
+
+
+def pins(path):
+    return {entry["identity"]: (entry["location"], entry["state"]["version"], entry["state"]["revision"])
+            for entry in json.loads(path.read_text())["pins"]}
+
+
+def prepare(package):
+    source = package / "Sources/RUWAC"
+    tests = package / "Tests/TransportTests"
+    source.mkdir(parents=True, exist_ok=True)
+    tests.mkdir(parents=True, exist_ok=True)
+    for name in APP_FILES:
+        shutil.copy2(ROOT / "RUWAC" / name, source)
+    test_file = ROOT / "RUWACTests/SavedSSHTransportTests.swift"
+    shutil.copy2(test_file, tests)
+    lock = ROOT / "Package.resolved"
+    deps = pins(lock)
+    direct = ["swift-nio", "swift-nio-ssh", "swift-crypto"]
+    definitions = ",\n".join(f'        .package(url: "{deps[name][0]}", exact: "{deps[name][1]}")' for name in direct)
+    (package / "Package.swift").write_text("""// swift-tools-version: 6.2
+import PackageDescription
+let package = Package(name: "TransportAcceptance",
+    dependencies: [
+""" + definitions + """
+    ],
+    targets: [
+        .target(name: "RUWAC", dependencies: [
+            .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOSSH", package: "swift-nio-ssh"), .product(name: "Crypto", package: "swift-crypto")
+        ]),
+        .testTarget(name: "TransportTests", dependencies: ["RUWAC"])
+    ])
+""")
+    shutil.copy2(lock, package / "Package.resolved")
+    return deps, set(re.findall(r"^    func (test\w+)\(", test_file.read_text(), re.M))
+
+
+def verify(build_root):
+    package = build_root / "package"
+    expected, cases = prepare(package)
+    command = ["swift", "build", "--package-path", package, "--scratch-path", build_root / "build",
+               "--cache-path", build_root / "cache", "--config-path", build_root / "config",
+               "--security-path", build_root / "security", "--only-use-versions-from-resolved-file", "-j", "1"]
+    subprocess.run([*command, "--build-tests"], check=True)
+    if pins(package / "Package.resolved") != expected:
+        raise RuntimeError("The transport suite did not resolve the application's pinned revisions")
+    bin_dir = Path(subprocess.check_output([*command, "--show-bin-path"], text=True).strip())
+    executable = bin_dir / "TransportAcceptancePackageTests.xctest"
+    shutil.copy2(ROOT / "RUWAC/Resources/saved-threads.py", bin_dir)
+    with tempfile.TemporaryDirectory(dir=build_root) as temp:
+        state = Path(temp) / "fixture"
+        fixture = subprocess.Popen([sys.executable, "-B", ROOT / "tests/ssh_discovery_fixture.py", state])
+        try:
+            manifest = state / "manifest.json"
+            deadline = time.monotonic() + 10
+            while not manifest.is_file():
+                if fixture.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("Loopback fixture did not start")
+                time.sleep(.025)
+            result = subprocess.run([executable], env=dict(os.environ, RUWAC_SSH_FIXTURE=manifest.read_text()),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
+            print(result.stdout, end="")
+            result.check_returncode()
+            passed = set(re.findall(r"Test Case 'SavedSSHTransportTests\.(test\w+)' passed", result.stdout))
+            if not cases or passed != cases:
+                raise RuntimeError(f"Missing SSH transport passes: {sorted(cases - passed)}")
+            audit = [json.loads(line) for line in (state / "audit.jsonl").read_text().splitlines()]
+            if not any(row["event"] == "publickey" and row.get("accepted") for row in audit):
+                raise RuntimeError("Missing authenticated SSH key exchange")
+            print(f"Verified {len(passed)} Swift transport tests on loopback SSH.")
+        finally:
+            fixture.terminate()
+            try:
+                fixture.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                fixture.kill()
+                fixture.wait(timeout=3)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, default=ROOT / ".artifacts/linux-ssh",
+                        help="Dedicated project directory for SwiftPM dependencies and build products")
+    verify(parser.parse_args().build_dir.resolve())
