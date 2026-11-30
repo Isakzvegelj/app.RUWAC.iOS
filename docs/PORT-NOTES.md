@@ -222,7 +222,7 @@ python3 tests/check_linux_ssh.py
 
 The runner uses the repository's package revisions and caches build products
 under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
-credentials, executes `SavedSSHTransportTests`, checks that every case passed
-and stops the fixture. The generated Ed25519 key exercises SSH public-key
+credentials, runs `RuwacProtocolTests`, `TerminalOutputTests` and
+`SavedSSHTransportTests`, verifies the results and stops the fixture. The generated Ed25519 key exercises SSH public-key
 authentication. Apple Keychain behavior and the iPhone and iPad UI require separate
 verification on Apple platforms.

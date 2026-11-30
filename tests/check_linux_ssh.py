@@ -1,4 +1,4 @@
-"""Build and run the app's SSH transport XCTest suite on Linux with Swift 6 and Paramiko."""
+"""Build and run the app's protocol, terminal-output and SSH transport suites on Linux with Swift 6 and Paramiko."""
 import argparse
 import json
 import os
@@ -12,7 +12,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_FILES = ["TerminalOutput.swift", "Hosts/SavedHost.swift", "Protocol/TerminalInput.swift", "Protocol/RuwacClient.swift",
-             "Protocol/SavedThreads.swift", "Protocol/SavedSSHTransport.swift"]
+             "Protocol/SavedThreads.swift", "Protocol/SavedSSHTransport.swift", "Protocol/FixtureTransport.swift"]
+MODEL_SUITES = ["RuwacProtocolTests", "TerminalOutputTests"]
 
 
 def pins(path):
@@ -29,6 +30,8 @@ def prepare(package):
         shutil.copy2(ROOT / "RUWAC" / name, source)
     test_file = ROOT / "RUWACTests/SavedSSHTransportTests.swift"
     shutil.copy2(test_file, tests)
+    for name in MODEL_SUITES:
+        shutil.copy2(ROOT / "RUWACTests" / f"{name}.swift", tests)
     lock = ROOT / "Package.resolved"
     deps = pins(lock)
     direct = ["swift-nio", "swift-nio-ssh", "swift-crypto"]
@@ -43,8 +46,9 @@ let package = Package(name: "TransportAcceptance",
         .target(name: "RUWAC", dependencies: [
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOSSH", package: "swift-nio-ssh"), .product(name: "Crypto", package: "swift-crypto")
-        ]),
-        .testTarget(name: "TransportTests", dependencies: ["RUWAC"])
+        ], sources: """ + json.dumps([Path(path).name for path in APP_FILES]) + """),
+        .testTarget(name: "TransportTests", dependencies: ["RUWAC"], sources: """
+        + json.dumps([test_file.name, *(name + ".swift" for name in MODEL_SUITES)]) + """)
     ])
 """)
     shutil.copy2(lock, package / "Package.resolved")
@@ -61,7 +65,7 @@ def verify(build_root):
     if pins(package / "Package.resolved") != expected:
         raise RuntimeError("The transport suite did not resolve the application's pinned revisions")
     bin_dir = Path(subprocess.check_output([*command, "--show-bin-path"], text=True).strip())
-    executable = bin_dir / "TransportAcceptancePackageTests.xctest"
+    shutil.copy2(ROOT / "RUWAC/Resources/FixtureReplies.json", bin_dir)
     shutil.copy2(ROOT / "RUWAC/Resources/saved-threads.py", bin_dir)
     with tempfile.TemporaryDirectory(dir=build_root) as temp:
         state = Path(temp) / "fixture"
@@ -73,13 +77,17 @@ def verify(build_root):
                 if fixture.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("Loopback fixture did not start")
                 time.sleep(.025)
-            result = subprocess.run([executable], env=dict(os.environ, RUWAC_SSH_FIXTURE=manifest.read_text()),
+            result = subprocess.run(["swift", "test", *command[2:], "--skip-build"],
+                                    env=dict(os.environ, RUWAC_SSH_FIXTURE=manifest.read_text()),
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
             print(result.stdout, end="")
             result.check_returncode()
             passed = set(re.findall(r"Test Case 'SavedSSHTransportTests\.(test\w+)' passed", result.stdout))
             if not cases or passed != cases:
                 raise RuntimeError(f"Missing SSH transport passes: {sorted(cases - passed)}")
+            for name in MODEL_SUITES:
+                if f"Suite {name} passed" not in result.stdout:
+                    raise RuntimeError(f"Missing Swift Testing suite pass: {name}")
             audit = [json.loads(line) for line in (state / "audit.jsonl").read_text().splitlines()]
             if not any(row["event"] == "publickey" and row.get("accepted") for row in audit):
                 raise RuntimeError("Missing authenticated SSH key exchange")
