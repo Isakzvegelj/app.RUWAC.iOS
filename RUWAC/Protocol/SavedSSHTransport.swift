@@ -39,6 +39,7 @@ struct SavedSSHTransport: RuwacTransport {
     let host: SavedHost
     let credential: SSHCredential
     var allowsTerminalInput = false
+    var allowsThreadPicker = false
 
     static func fingerprint(for host: SavedHost) async throws -> String {
         try host.validate(requireUsername: true)
@@ -67,6 +68,15 @@ struct SavedSSHTransport: RuwacTransport {
         if request.method == .sendText || request.method == .sendKey {
             return permitsInput(request)
         }
+        if request.method == .openPicker {
+            guard allowsThreadPicker, let operation = request.operation, UUID(uuidString: operation) != nil,
+                  let session = request.params.session, session.wholeMatch(of: /session_[0-9a-fA-F]{32}/) != nil else {
+                return false
+            }
+            return ThreadProvider.allCases.contains { provider in
+                request.params == .init(session: session, name: provider.windowTitle, argv: provider.arguments)
+            }
+        }
         guard request.operation == nil else { return false }
         switch request.method {
         case .sessions:
@@ -87,7 +97,7 @@ struct SavedSSHTransport: RuwacTransport {
                 return false
             }
             return request.params == .init(pane: pane)
-        case .sendText, .sendKey:
+        case .openPicker, .sendText, .sendKey:
             return false
         }
     }

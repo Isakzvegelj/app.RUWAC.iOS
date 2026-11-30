@@ -24,6 +24,11 @@ struct SavedSessionInventoryView: View {
 
     private func inventory(_ windows: [SessionWindow]) -> some View {
         List {
+            NavigationLink {
+                ThreadPickerView(host: host, session: session)
+            } label: {
+                Label("Resume an Agent Thread", systemImage: "bubble.left.and.bubble.right")
+            }
             if windows.isEmpty {
                 ContentUnavailableView("No Windows or Panes", systemImage: "rectangle.stack")
             }

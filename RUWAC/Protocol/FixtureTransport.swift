@@ -31,7 +31,7 @@ struct FixtureTransport: RuwacTransport {
             throw FixtureError.missingData
         }
         switch query.method {
-        case .job, .sendText, .sendKey: return nil
+        case .openPicker, .job, .sendText, .sendKey: return nil
         case .sessions: return fixture["sessions"]
         case .windows, .panes:
             guard let session = query.params.session else { return nil }
