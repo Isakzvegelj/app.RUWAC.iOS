@@ -30,7 +30,9 @@ class ThreadFixture:
         self.executable = self.base / "fixture-ruwac"
         shutil.copyfile(Path(__file__), self.executable)
         self.executable.chmod(0o700)
-        self.helper = Path(__file__).resolve().parents[1] / "RUWAC" / "Resources" / "saved-threads.py"
+        source = Path(__file__).resolve().parents[1] / "RUWAC" / "Resources" / "saved-threads.py"
+        self.helper = self.base / "bundled-saved-threads.py"
+        shutil.copyfile(source, self.helper)
         shell_quote = lambda value: "'" + value.replace("'", "'\\''") + "'"
         self.command = ("exec python3 -c " + shell_quote(self.helper.read_text())).encode()
         self.environment = {"HOME": str(self.home), "PATH": os.defpath, "RUWAC_THREAD_FIXTURE": str(self.base)}

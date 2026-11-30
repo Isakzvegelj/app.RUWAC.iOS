@@ -116,13 +116,14 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         draft.typeText("keep this")
 
         app.buttons["Threads"].tap()
-        let codex = app.buttons["saved-thread-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]
-        XCTAssertTrue(codex.waitForExistence(timeout: 12))
+        let codex = app.descendants(matching: .any)
+            .matching(identifier: "saved-thread-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").firstMatch
+        XCTAssertTrue(app.navigationBars["Saved Threads"].waitForExistence(timeout: 8))
         let query = app.textFields["Find thread or folder"]
         query.tap()
         query.typeText("Codex fixture")
-        app.buttons["Search"].tap()
-        XCTAssertTrue(codex.waitForExistence(timeout: 12))
+        app.buttons["thread-search-submit"].tap()
+        XCTAssertTrue(codex.waitForExistence(timeout: 12), app.debugDescription)
         codex.tap()
         let confirm = app.alerts.buttons["Resume Thread"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
@@ -135,8 +136,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
         app.buttons["Threads"].tap()
         app.buttons["Claude"].tap()
-        let claude = app.buttons["saved-thread-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]
-        XCTAssertTrue(claude.waitForExistence(timeout: 12))
+        let claude = app.descendants(matching: .any)
+            .matching(identifier: "saved-thread-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").firstMatch
+        XCTAssertTrue(claude.waitForExistence(timeout: 12), app.debugDescription)
         claude.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()

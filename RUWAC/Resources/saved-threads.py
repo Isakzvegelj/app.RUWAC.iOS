@@ -131,12 +131,12 @@ def codex_rows(identity=None):
             if index >= MAX_OFFSET:
                 raise Refusal("LIMIT")
             if isinstance(tid, str) and THREAD_ID.fullmatch(tid):
-                valid_source = has_source
-                if source is not None:
+                valid_source = has_source and source is not None
+                if valid_source:
                     try:
-                        json.loads(source)
+                        valid_source = json.loads(source) is not None
                     except (ValueError, TypeError):
-                        valid_source = source in ("cli", "vscode", "exec", "appServer", "unknown")
+                        valid_source = source in ("cli", "vscode", "exec", "appServer")
                 yield row(tid, names.get(tid) or name or title, folder, updated, archived,
                           is_review(source), valid_source)
 
@@ -367,6 +367,8 @@ def resume(options, provider):
         launch = 'cd -- "$1" && exec codex resume "$2"' if provider == "codex" else 'cd -- "$1" && exec claude --resume "$2"'
         argv = ["bash", "-lic", launch, "ruwac-phone-thread", folder, identity]
         result = rpc(command, "session.create", {"name": name, "argv": argv}, options["id"])
+        if not isinstance(result, dict):
+            raise Refusal("UNCONFIRMED")
         session_id, pane_id = result.get("session"), result.get("pane")
         if not valid_id(session_id, SESSION_ID) or not valid_id(pane_id, PANE_ID):
             raise Refusal("UNCONFIRMED")

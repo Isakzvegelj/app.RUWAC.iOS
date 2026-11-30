@@ -71,8 +71,12 @@ struct SavedSSHTransport: RuwacTransport {
         let helper = try String(contentsOf: url, encoding: .utf8)
         let input = try JSONEncoder().encode(request)
         guard input.count <= 16_384 else { throw SavedThreadError.invalidRequest }
-        return try await SSHOperation(host: host, credential: credential, input: input,
-                                      command: "exec python3 -c " + shellQuote(helper), timeout: .seconds(60)).run()
+        do {
+            return try await SSHOperation(host: host, credential: credential, input: input,
+                                          command: "exec python3 -c " + shellQuote(helper), timeout: .seconds(60)).run()
+        } catch SavedSSHError.commandUnavailable {
+            throw SavedThreadError.pythonUnavailable
+        }
     }
 
     private func shellQuote(_ argument: String) -> String {

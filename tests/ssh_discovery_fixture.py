@@ -22,7 +22,7 @@ from thread_daemon_fixture import ThreadFixture
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui"}
+INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -228,6 +228,8 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
         if fixture.is_thread_command:
             assert threads is not None and len(body) <= 16_384
             output, status = threads.run(body, audit), 0
+            if fixture.username == "threads-loss" and json.loads(body)["action"] == "resume":
+                raise EOFError("simulated lost thread resume reply")
         else:
             reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal, threads)
             output = json.dumps(reply).encode()
@@ -267,7 +269,7 @@ def main():
     fingerprint = base64.b64encode(hashlib.sha256(host_key.asbytes()).digest()).decode().rstrip("=")
     log_lock = threading.Lock()
     terminal = Terminal()
-    thread_fixtures = {name: ThreadFixture(args.state / name) for name in ("threads", "threads-ui")}
+    thread_fixtures = {name: ThreadFixture(args.state / name) for name in ("threads", "threads-ui", "threads-loss")}
 
     def audit(event, **details):
         with log_lock, (args.state / "audit.jsonl").open("a") as handle:

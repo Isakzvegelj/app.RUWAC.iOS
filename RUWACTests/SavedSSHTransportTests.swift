@@ -196,6 +196,11 @@ final class SavedSSHTransportTests: XCTestCase {
             XCTAssertTrue(thread.canResume)
             XCTAssertTrue(thread.folder.hasSuffix("Project O'Neil & team"))
             XCTAssertEqual(thread.archived, provider == .codex)
+            let changedFolder = try await transport.exchangeThreads(.init(action: .resume, provider: provider,
+                threadID: thread.id, folder: thread.folder + " changed", executable: "/fixture/ruwac",
+                socket: "/fixture/socket path"))
+            let refused = try XCTUnwrap(JSONSerialization.jsonObject(with: changedFolder) as? [String: Any])
+            XCTAssertEqual((refused["error"] as? [String: String])?["code"], "FOLDER")
             let created = try await threads.resume(thread, provider: provider)
             XCTAssertTrue(created.created)
             let reuse = try await threads.resume(thread, provider: provider)
@@ -209,6 +214,22 @@ final class SavedSSHTransportTests: XCTestCase {
             let windows = try await client.inventory(in: session)
             XCTAssertEqual(windows.flatMap(\.panes).first?.id, created.paneID)
         }
+    }
+
+    func testLostThreadResumeReplyDoesNotResendTheLaunch() async throws {
+        let fixture = try Fixture.read()
+        let transport = SavedSSHTransport(host: fixture.host(username: "threads-loss"), credential: .password(fixture.password))
+        let threads = SavedThreadClient(transport: transport)
+        let page = try await threads.search(provider: .claude, query: "Claude fixture", offset: 0, includeInternal: false)
+        let thread = try XCTUnwrap(page.threads.first)
+        do {
+            _ = try await threads.resume(thread, provider: .claude)
+            XCTFail("The missing response must not be reported as a successful resume")
+        } catch let error as SavedSSHError {
+            XCTAssertEqual(error, .remoteFailure)
+        }
+        let sessions = try await RuwacClient(transport: transport).sessions()
+        XCTAssertEqual(sessions.filter { $0.name == "claude-" + thread.id }.count, 1)
     }
 
     private struct Fixture: Decodable {

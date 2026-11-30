@@ -80,7 +80,9 @@ struct SavedThreadClient {
                                                         query: query, offset: offset, includeInternal: includeInternal))
         guard page.threads.count <= 100, Set(page.threads.map(\.id)).count == page.threads.count,
               page.threads.allSatisfy({ row in
-                  UUID(uuidString: row.id) != nil && (includeInternal || !row.internalReview)
+                  UUID(uuidString: row.id) != nil && (includeInternal || !row.internalReview) &&
+                  row.title.unicodeScalars.count <= 240 && row.folder.unicodeScalars.count <= 2048 &&
+                  (0...253_402_300_799).contains(row.updated)
               }),
               page.nextOffset.map({ $0 == offset + 100 && $0 <= 100_000 }) ?? true else {
             throw WireError.invalidReply
@@ -117,11 +119,12 @@ struct SavedThreadClient {
 }
 
 enum SavedThreadError: LocalizedError {
-    case helperUnavailable, invalidRequest, terminalUnavailable
+    case helperUnavailable, pythonUnavailable, invalidRequest, terminalUnavailable
 
     var errorDescription: String? {
         switch self {
         case .helperUnavailable: "The saved-thread component is missing from this build."
+        case .pythonUnavailable: "The SSH host needs Python 3 to open its saved threads."
         case .invalidRequest: "This thread or search cannot be opened. Check the selection and try again."
         case .terminalUnavailable: "The thread terminal was returned but is not available in Sessions. Refresh Sessions to locate it."
         }
@@ -141,6 +144,7 @@ struct ThreadRefusal: LocalizedError, Decodable {
         case "BUSY": "Another client is opening this thread. Check Sessions before trying again."
         case "DAEMON": "The saved RUWAC engine is unavailable. Check the executable and socket."
         case "UNCONFIRMED": "The resume result could not be verified. Check Sessions before trying again."
+        case "LIMIT": "This thread index exceeds the browse limit. Use the host’s CLI picker."
         default: "The host could not complete this saved-thread request."
         }
     }

@@ -8,6 +8,7 @@ struct SavedPaneOutputView: View {
     var showsThreads = true
 
     @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
@@ -76,7 +77,10 @@ struct SavedPaneOutputView: View {
             }
             if showsThreads {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Threads", systemImage: "list.bullet.rectangle") { showingThreads = true }
+                    Button("Threads", systemImage: "list.bullet.rectangle") {
+                        drafting = false
+                        showingThreads = true
+                    }
                         .disabled(pending != nil || passwordPrompt)
                 }
             }
@@ -138,6 +142,7 @@ struct SavedPaneOutputView: View {
                     .onChange(of: live) { _, _ in refresh() }
                 if job?.acceptsInput == true || !draft.isEmpty {
                     TextField("Terminal input", text: $draft, axis: .vertical)
+                        .focused($drafting)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)

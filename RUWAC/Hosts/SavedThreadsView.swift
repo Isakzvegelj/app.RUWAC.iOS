@@ -5,6 +5,7 @@ struct SavedThreadsView: View {
     var initialCredential: SSHCredential? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var queryFocused: Bool
     @State private var credential: SSHCredential?
     @State private var provider = ThreadProvider.codex
     @State private var query = ""
@@ -17,7 +18,7 @@ struct SavedThreadsView: View {
     @State private var enteringPassword = false
     @State private var lookup: Lookup?
     @State private var pending: Resume?
-    @State private var selected: SavedThread?
+    @State private var selected: Resume?
     @State private var confirmResume = false
     @State private var destination: Destination?
     @State private var failure: String?
@@ -95,15 +96,17 @@ struct SavedThreadsView: View {
             SSHPasswordSheet(login: host.login, explanation: "Sign in to search saved threads on this account.",
                              connect: { authenticate(.password($0)) })
         }
-        .alert("Resume this \(provider.name) thread?", isPresented: $confirmResume, presenting: selected) { thread in
+        .alert("Resume this \(selected?.provider.name ?? provider.name) thread?",
+               isPresented: $confirmResume, presenting: selected) { selection in
             Button("Resume Thread") {
-                guard pending == nil, !resumeUncertain, rows.contains(thread), thread.canResume else { return }
+                guard pending == nil, !resumeUncertain, selection.provider == provider,
+                      rows.contains(selection.thread), selection.thread.canResume else { return }
                 lookup = nil
-                pending = Resume(provider: provider, thread: thread)
+                pending = selection
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { thread in
-            Text("\(thread.displayTitle)\n\(thread.folder)\n\nRUWAC opens or reuses a separate terminal on \(host.name).")
+            Button("Cancel", role: .cancel) { selected = nil }
+        } message: { selection in
+            Text("\(selection.thread.displayTitle)\n\(selection.thread.folder)\n\nRUWAC opens or reuses a separate terminal on \(host.name).")
         }
     }
 
@@ -124,6 +127,7 @@ struct SavedThreadsView: View {
                 search()
             }
             TextField("Find thread or folder", text: $query)
+                .focused($queryFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -143,6 +147,7 @@ struct SavedThreadsView: View {
             Button(credential == nil ? "Sign In" : "Search") {
                 if credential == nil { connect() } else { search() }
             }
+            .accessibilityIdentifier("thread-search-submit")
         } header: {
             Text(verbatim: host.name)
         }
@@ -151,7 +156,7 @@ struct SavedThreadsView: View {
 
     private func threadRow(_ thread: SavedThread) -> some View {
         Button {
-            selected = thread
+            selected = Resume(provider: provider, thread: thread)
             confirmResume = true
         } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -171,7 +176,10 @@ struct SavedThreadsView: View {
                 }
             }
             .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("saved-thread-" + thread.id)
         .disabled(!thread.canResume || pending != nil || resumeUncertain)
     }
@@ -193,6 +201,7 @@ struct SavedThreadsView: View {
 
     private func search(offset: Int = 0) {
         guard pending == nil else { return }
+        queryFocused = false
         lookup = nil
         failure = nil
         if offset == 0 {
@@ -251,6 +260,8 @@ struct SavedThreadsView: View {
             )
         } catch let refusal as ThreadRefusal where refusal.code != "UNCONFIRMED" {
             failure = refusal.localizedDescription
+        } catch SavedThreadError.pythonUnavailable {
+            failure = SavedThreadError.pythonUnavailable.localizedDescription
         } catch {
             resumeUncertain = true
             failure = "The thread may have opened. Check Sessions before trying again."
