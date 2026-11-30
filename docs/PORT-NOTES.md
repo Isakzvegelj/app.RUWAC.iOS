@@ -210,3 +210,19 @@ acknowledged SSH requests were limited to discovery and capture.
 | --- | --- | --- | --- |
 | iPhone 17 Pro | 21 passed | 8 passed | `TestResults/20261130T010007Z.xcresult` |
 | iPad Pro 13-inch (M5) | 21 passed | 8 passed | `WindowPane-iPad/TestResults/20261130T010315Z.xcresult` |
+
+### Linux SSH transport regression
+
+From the checkout root, run the Swift transport XCTest suite with Swift 6.2 or
+later, Python 3 and the fixture's Paramiko 4.0.0 dependency available.
+
+```sh
+python3 tests/check_linux_ssh.py
+```
+
+The runner uses the repository's package revisions and caches build products
+under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
+credentials, executes `SavedSSHTransportTests`, checks that every case passed
+and stops the fixture. The generated Ed25519 key exercises SSH public-key
+authentication. The iPhone and iPad simulator runs cover Apple Keychain and UI
+integration separately.
