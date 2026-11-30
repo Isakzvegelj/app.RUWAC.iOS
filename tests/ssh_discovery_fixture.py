@@ -22,7 +22,7 @@ from thread_daemon_fixture import ThreadFixture
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
+INTERACTIVE = {"interactive", "changed-target", "changed-folder", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -107,10 +107,11 @@ class Terminal:
                 assert operation is None and params == {"pane": RUNNING_PANE}
                 count = self.jobs.get(username, 0) + 1
                 self.jobs[username] = count
+                folder = ("/fixture/Café" if count % 2 else "/fixture/Cafe\u0301") if username == "changed-folder" else None
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
-                                       "command": "fixture-shell"}}
+                                       "command": "fixture-shell", "cwd": folder}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])

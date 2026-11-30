@@ -118,6 +118,17 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
+    func testReviewedForegroundDistinguishesLinuxSpellingAndMissingMetadata() throws {
+        typealias Foreground = TerminalJob.Foreground
+        let reviewed = Foreground(pid: 8, command: "Café", cwd: "/tmp/Café")
+        XCTAssertNotEqual(reviewed, Foreground(pid: 8, command: "Cafe\u{301}", cwd: reviewed.cwd))
+        XCTAssertNotEqual(reviewed, Foreground(pid: 8, command: reviewed.command, cwd: "/tmp/Cafe\u{301}"))
+        let legacy = try JSONDecoder().decode(Foreground.self, from: Data(#"{"pid":8,"command":"Café"}"#.utf8))
+        XCTAssertNil(legacy.cwd)
+        XCTAssertNotEqual(legacy, reviewed)
+        XCTAssertEqual(legacy, Foreground(pid: 8, command: reviewed.command))
+    }
+
     func testInputChecksForegroundAndNeverContinuesAfterAnUncertainPaste() async throws {
         let fixture = try Fixture.read()
         let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
@@ -131,6 +142,7 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertNil(TerminalInput.bracketed(String(repeating: "é", count: 16_385)))
         for (username, expected) in [
             ("changed-target", TerminalInputError.targetChanged),
+            ("changed-folder", .targetChanged),
             ("lost-paste", .deliveryUncertain),
         ] {
             let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),

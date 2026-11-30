@@ -110,7 +110,11 @@ struct SavedPaneOutputView: View {
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
-                Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
+                if let folder = foreground.cwd {
+                    Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))\n\(folder)")
+                } else {
+                    Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
+                }
             }
         }
     }
