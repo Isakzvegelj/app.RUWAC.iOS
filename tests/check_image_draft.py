@@ -14,8 +14,8 @@ import time
 import uuid
 
 
-def check(binary, root):
-    agent = root / "codex"
+def check(binary, root, provider):
+    agent = root / provider
     subprocess.run(["cc", "-std=c11", "-O2", str(Path(__file__).with_name("image_receiver_fixture.c")),
                     "-o", str(agent)], check=True)
     env = {"HOME": str(root), "PATH": os.defpath, "LANG": "C.UTF-8", "TERM": "xterm", "XDG_RUNTIME_DIR": str(root)}
@@ -40,10 +40,10 @@ def check(binary, root):
         captured = root / "received"
         route = request("session.create", {"name": "Image fixture", "argv": [str(agent), str(captured)]})
         pane = route["pane"]
-        request("pane.wait", {"pane": pane, "contains": "GPT-fixture", "timeout_ms": 5000})
+        request("pane.wait", {"pane": pane, "contains": "GPT-fixture" if provider == "codex" else "? for shortcuts", "timeout_ms": 5000})
         assert {"pane.attachImage", "agent.probe"} <= set(request("schema", {})["methods"])
         probe = request("agent.probe", {"pane": pane})
-        assert probe["selected"] and probe["process_detected"] and probe["adapter"] == "codex"
+        assert probe["selected"] and probe["process_detected"] and probe["adapter"] == provider
         job = request("job.query", {"pane": pane})
         assert job["foreground"]["pid"] == probe["foreground_pid"]
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg==")
@@ -70,12 +70,12 @@ def check(binary, root):
         assert path.parent == directory and path.read_bytes() == png and stat.S_IMODE(path.stat().st_mode) == 0o600
         for key in ("pane", "sha256", "bytes", "width", "height"):
             assert result[key] == header[key], key
-        assert result["adapter"] == "codex" and result["queued"] and result["draft_attachment_observed"]
+        assert result["adapter"] == provider and result["queued"] and result["draft_attachment_observed"]
         assert not result["submitted"] and not result["consumed"]
         assert result["directory_mode"] == 0o700 and result["file_mode"] == 0o600
         assert captured.read_bytes() == b"\x1b[200~" + os.fsencode(path) + b"\x1b[201~"
         assert request("job.query", {"pane": pane})["pid"] == job["pid"]
-        print("Verified private PNG bytes, foreground refusal, exact PTY input and observed unsubmitted image draft.")
+        print(f"{provider}: verified private PNG bytes, foreground refusal, exact PTY input and observed unsubmitted image draft.")
     finally:
         if daemon.poll() is None:
             daemon.terminate()
@@ -87,5 +87,7 @@ def check(binary, root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=".", prefix="image-") as directory:
-        check(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    for provider in ("codex", "claude"):
+        with tempfile.TemporaryDirectory(dir=".", prefix="image-") as directory:
+            check(binary, Path(directory).resolve(), provider)
