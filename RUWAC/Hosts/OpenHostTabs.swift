@@ -25,6 +25,22 @@ struct HostTabIdentity: Hashable {
 struct OpenHostTabs {
     private(set) var ids: [String] = []
 
+    static func titles(for hosts: [SavedHost]) -> [String: String] {
+        var titles = Dictionary(uniqueKeysWithValues: hosts.map { ($0.id, $0.name) })
+        func distinguish(_ detail: (SavedHost) -> String) {
+            let groups = Dictionary(grouping: hosts) { titles[$0.id] }
+            for group in groups.values where group.count > 1 {
+                for host in group {
+                    titles[host.id, default: host.name] += " · " + detail(host)
+                }
+            }
+        }
+        distinguish { $0.login }
+        distinguish { $0.socket.isEmpty ? "Default socket" : $0.socket }
+        distinguish { $0.id }
+        return titles
+    }
+
     mutating func open(_ id: String) {
         if !ids.contains(id) { ids.append(id) }
     }

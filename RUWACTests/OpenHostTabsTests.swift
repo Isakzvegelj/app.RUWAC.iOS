@@ -2,6 +2,25 @@ import Testing
 @testable import RUWAC
 
 struct OpenHostTabsTests {
+    @Test func switcherDistinguishesDuplicateNamesAcrossLoginsAndSocketRoutes() {
+        let first = SavedHost(id: "one", name: "Build", hostname: "node", username: "work", socket: "/tmp/é")
+        var second = first
+        second.id = "two"
+        second.socket = "/tmp/e\u{301}"
+        var otherLogin = first
+        otherLogin.id = "three"
+        otherLogin.username = "other"
+        let unique = SavedHost(id: "four", name: "Lab", hostname: "lab", username: "test")
+        let hosts = [first, second, otherLogin, unique]
+        let titles = OpenHostTabs.titles(for: hosts)
+        #expect(titles["four"] == "Lab")
+        #expect(titles["three"] == "Build · other@node:9223")
+        #expect(titles["one"] == "Build · work@node:9223 · /tmp/é · one")
+        #expect(titles["two"] == "Build · work@node:9223 · /tmp/e\u{301} · two")
+        #expect(Set(titles.values).count == hosts.count)
+        #expect(OpenHostTabs.titles(for: Array(hosts.reversed())) == titles)
+    }
+
     @Test func repeatedVisitsKeepOneTabAndClosureSelectsANeighbor() {
         var tabs = OpenHostTabs()
         for id in ["one", "two", "three", "one"] { tabs.open(id) }

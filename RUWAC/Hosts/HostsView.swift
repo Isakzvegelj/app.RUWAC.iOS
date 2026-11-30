@@ -129,12 +129,13 @@ struct HostsView: View {
     }
 
     private func connectionBar(_ active: SavedHost) -> some View {
-        HStack {
+        let titles = OpenHostTabs.titles(for: catalog.hosts)
+        return HStack {
             ScrollView(.horizontal) {
                 HStack {
                     ForEach(openHosts.ids, id: \.self) { id in
                         if let host = catalog.hosts.first(where: { $0.id == id }) {
-                            Button(host.name) { selection = .saved(id) }
+                            Button(titles[host.id] ?? host.name) { selection = .saved(id) }
                                 .buttonStyle(.bordered)
                                 .accessibilityIdentifier("host-tab-" + id)
                                 .accessibilityAddTraits(id == active.id ? .isSelected : [])
@@ -144,7 +145,7 @@ struct HostsView: View {
             }
             Menu {
                 ForEach(catalog.hosts) { host in
-                    Button(host.name) { selection = .saved(host.id) }
+                    Button(titles[host.id] ?? host.name) { selection = .saved(host.id) }
                 }
                 Divider()
                 Button("Close Current Tab", systemImage: "xmark") {
