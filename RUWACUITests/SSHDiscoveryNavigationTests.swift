@@ -106,17 +106,25 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try signIn(app, password: fixture.password)
         let toggle = app.switches["Auto-refresh output"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        let inline = app.staticTexts["snapshot-output"]
+        let previous = inline.label
         if toggle.switches.firstMatch.exists { toggle.switches.firstMatch.tap() } else { toggle.tap() }
+        func waitForNextCapture(_ element: XCUIElement, after label: String) {
+            let update = NSPredicate(format: "label != %@ AND label CONTAINS %@", label, "Live tick")
+            let changed = XCTNSPredicateExpectation(predicate: update, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+        }
+        waitForNextCapture(inline, after: previous)
         app.buttons["Fullscreen terminal"].tap()
         let output = app.staticTexts["fullscreen-snapshot-output"]
         XCTAssertTrue(waitForLabel(output, containing: "Live tick"))
         let before = output.label
         app.buttons["fullscreen-refresh"].tap()
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@ AND label CONTAINS %@", before, "Live tick"), object: output)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+        waitForNextCapture(output, after: before)
         let after = output.label
         app.buttons["Exit fullscreen"].tap()
-        XCTAssertEqual(app.staticTexts["snapshot-output"].label, after)
+        XCTAssertTrue(inline.waitForExistence(timeout: 8))
+        XCTAssertEqual(inline.label, after)
     }
 
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
