@@ -135,7 +135,15 @@ struct RuwacClient: Sendable {
         } catch {
             throw ThreadPickerError.uncertain
         }
-        return RuwacPane(id: opened.pane, window: opened.window, ended: false)
+        let pane = RuwacPane(id: opened.pane, window: opened.window, ended: false)
+        do {
+            let job = try await terminalJob(session: session, pane: pane)
+            guard job.pid == opened.pid else { throw ThreadPickerError.uncertain }
+            return RuwacPane(id: pane.id, window: pane.window, ended: job.ended)
+        } catch {
+            // Window creation already succeeded. A failed lookup must not invite another launch.
+            throw ThreadPickerError.uncertain
+        }
     }
 
     func terminalJob(session: RuwacSession, pane: RuwacPane) async throws -> TerminalJob {
