@@ -14,7 +14,7 @@ struct TerminalOutputTests {
         let output = TerminalOutput("A\u{1b}[8m界👩‍💻\t\nB\u{1b}[28mC", format: .ansi)
         #expect(output.plainText == "A  \t\n C")
         #expect(output.runs.map(\.displayText).joined() == output.plainText)
-        #expect(output.speechExcerpt == "AC")
+        #expect(output.speechExcerpt == "A\t\nC")
     }
 
     @Test func rendersNamedIndexedAndRGBColorsAndResets() {

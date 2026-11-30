@@ -105,7 +105,9 @@ struct TerminalOutput {
     let plainText: String
 
     var speechExcerpt: String {
-        let visible = runs.lazy.filter { !$0.style.hidden }.map(\.text).joined()
+        let visible = runs.lazy.map { run in
+            run.style.hidden ? String(run.text.filter { $0 == "\n" || $0 == "\t" }) : run.text
+        }.joined()
         return String(visible.trimmingCharacters(in: .whitespacesAndNewlines).suffix(4_000))
     }
 
