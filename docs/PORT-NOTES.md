@@ -14,6 +14,22 @@ define the wire behavior. The protocol change review below uses Linux 0.4.81 as
 its comparison baseline. The reference versions are independent of the iOS
 release version.
 
+## Linux SSH transport regression
+
+From the checkout root, run the protocol, terminal-output and SSH transport suites with Swift 6.2 or
+later, Python 3 and the fixture's Paramiko 4.0.0 dependency available.
+
+```sh
+python3 tests/check_linux_ssh.py
+```
+
+The runner uses the repository's package revisions and caches build products
+under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
+credentials, runs `RuwacProtocolTests`, `TerminalOutputTests` and
+`SavedSSHTransportTests`, verifies the results and stops the fixture. The generated Ed25519 key exercises SSH public-key
+authentication. Apple Keychain behavior and the iPhone and iPad UI require separate
+verification on Apple platforms.
+
 ## Parity and ownership
 
 | Workflow | Current SwiftUI behavior | Remaining parity |
@@ -210,19 +226,3 @@ acknowledged SSH requests were limited to discovery and capture.
 | --- | --- | --- | --- |
 | iPhone 17 Pro | 21 passed | 8 passed | `TestResults/20261130T010007Z.xcresult` |
 | iPad Pro 13-inch (M5) | 21 passed | 8 passed | `WindowPane-iPad/TestResults/20261130T010315Z.xcresult` |
-
-### Linux SSH transport regression
-
-From the checkout root, run the Swift transport XCTest suite with Swift 6.2 or
-later, Python 3 and the fixture's Paramiko 4.0.0 dependency available.
-
-```sh
-python3 tests/check_linux_ssh.py
-```
-
-The runner uses the repository's package revisions and caches build products
-under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
-credentials, runs `RuwacProtocolTests`, `TerminalOutputTests` and
-`SavedSSHTransportTests`, verifies the results and stops the fixture. The generated Ed25519 key exercises SSH public-key
-authentication. Apple Keychain behavior and the iPhone and iPad UI require separate
-verification on Apple platforms.
