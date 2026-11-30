@@ -73,12 +73,12 @@ def event_frame(body):
 
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
+        self.event_id = None
         self.password = password
         self.authorized_key = authorized_key
         self.audit = audit
         self.username = ""
         self.thread_fixtures = thread_fixtures
-        self.event_id = None
         self.is_thread_command = False
         self.command_ready = threading.Event()
 
@@ -105,11 +105,15 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        thread_fixture = self.thread_fixtures.get(self.username)
-        self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         if self.username == "output-events" and command != COMMAND:
             self.event_id = relay_request(command)
-        accepted = command == COMMAND or self.is_thread_command or self.event_id is not None
+            return self.finish_exec_check(self.event_id is not None)
+        thread_fixture = self.thread_fixtures.get(self.username)
+        self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
+        accepted = command == COMMAND or self.is_thread_command
+        return self.finish_exec_check(accepted)
+
+    def finish_exec_check(self, accepted):
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             self.command_ready.set()
