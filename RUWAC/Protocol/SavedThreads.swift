@@ -11,6 +11,7 @@ struct SavedThread: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
     let folder: String
+    let folderIdentity: String?
     let updated: Int64
     let archived: Bool
     let internalReview: Bool
@@ -18,11 +19,12 @@ struct SavedThread: Decodable, Equatable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, folder, updated, archived, resumable
+        case folderIdentity = "folder_identity"
         case internalReview = "internal_review"
     }
 
     var displayTitle: String { title.isEmpty ? "Untitled thread" : title }
-    var canResume: Bool { resumable && !internalReview && folder.hasPrefix("/") }
+    var canResume: Bool { resumable && !internalReview && folder.hasPrefix("/") && folderIdentity != nil }
 }
 
 struct ThreadPage: Decodable {
@@ -47,12 +49,14 @@ struct ThreadRequest: Encodable {
     var includeInternal: Bool?
     var threadID: String?
     var folder: String?
+    var folderIdentity: String?
     var executable: String?
     var socket: String?
 
     enum CodingKeys: String, CodingKey {
         case id, action, provider, query, offset, folder, executable, socket
         case includeInternal = "include_internal"
+        case folderIdentity = "folder_identity"
         case threadID = "thread_id"
     }
 }
@@ -94,7 +98,8 @@ struct SavedThreadClient {
         guard thread.canResume, UUID(uuidString: thread.id) != nil else { throw SavedThreadError.invalidRequest }
         let host = transport.host
         let result: ResumedThread = try await request(.init(action: .resume, provider: provider, threadID: thread.id,
-                                                            folder: thread.folder, executable: host.executable, socket: host.socket))
+                                                            folder: thread.folder, folderIdentity: thread.folderIdentity,
+                                                            executable: host.executable, socket: host.socket))
         guard result.sessionID.wholeMatch(of: /session_[0-9a-fA-F]{32}/) != nil,
               result.paneID.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else { throw WireError.invalidReply }
         return result

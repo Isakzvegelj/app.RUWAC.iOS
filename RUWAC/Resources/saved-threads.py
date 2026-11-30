@@ -236,6 +236,16 @@ def claude_rows(identity=None):
     return sorted(entries.values(), key=lambda item: (-item["updated"], item["id"])), warning
 
 
+def folder_identity(path):
+    try:
+        info = os.stat(path)
+    except (ValueError, OSError):
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return f"{info.st_dev}:{info.st_ino}"
+    return None
+
+
 def listing(options, provider):
     query = options.get("query", "")
     offset = options.get("offset", 0)
@@ -254,6 +264,9 @@ def listing(options, provider):
             continue
         if len(result) == PAGE_SIZE:
             return {"threads": result, "next_offset": offset + PAGE_SIZE, "warning": warning}
+        if entry["resumable"]:
+            entry["folder_identity"] = folder_identity(entry["folder"])
+            entry["resumable"] = entry["folder_identity"] is not None
         result.append(entry)
     return {"threads": result, "next_offset": None, "warning": warning}
 
@@ -346,7 +359,9 @@ def resume(options, provider):
     if entry["internal_review"]:
         raise Refusal("INTERNAL")
     folder = entry["folder"]
-    if not entry["resumable"] or options.get("folder") != folder or not Path(folder).is_dir():
+    reviewed = options.get("folder_identity")
+    if (not entry["resumable"] or options.get("folder") != folder or not isinstance(reviewed, str)
+            or folder_identity(folder) != reviewed):
         raise Refusal("FOLDER")
     command = daemon_command(options)
     name = f"{provider}-{identity}"
@@ -371,8 +386,10 @@ def resume(options, provider):
             return {"session_id": session_id, "pane_id": pane_id, "created": False}
         if matches:
             name += "-" + uuid.uuid4().hex[:8]
-        launch = 'cd -- "$1" && exec codex resume "$2"' if provider == "codex" else 'cd -- "$1" && exec claude --resume "$2"'
-        argv = ["bash", "-lic", launch, "ruwac-phone-thread", folder, identity]
+        # Check the directory actually entered by the provider's login shell.
+        check = """cd -P -- "$1" && [[ "$(/usr/bin/stat -Lc '%d:%i' .)" == "$3" ]] && """
+        launch = check + ('exec codex resume "$2"' if provider == "codex" else 'exec claude --resume "$2"')
+        argv = ["bash", "-lic", launch, "ruwac-phone-thread", folder, identity, reviewed]
         result = rpc(command, "session.create", {"name": name, "argv": argv}, options["id"])
         if not isinstance(result, dict):
             raise Refusal("UNCONFIRMED")

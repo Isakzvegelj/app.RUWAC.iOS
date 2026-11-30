@@ -131,11 +131,14 @@ def run_daemon():
             assert method == "session.create"
             assert set(params) == {"name", "argv"}
             uuid.UUID(query["idempotency_key"])
-            helper, login, script, label, folder, identity = params["argv"]
+            helper, login, script, label, folder, identity, reviewed = params["argv"]
             assert (helper, login, label) == ("bash", "-lic", "ruwac-phone-thread")
             assert folder == str(directory / "thread-home" / "Project O'Neil & team")
-            expected = {CODEX_ID: ('cd -- "$1" && exec codex resume "$2"', "codex"),
-                        CLAUDE_ID: ('cd -- "$1" && exec claude --resume "$2"', "claude")}
+            info = Path(folder).stat()
+            assert reviewed == f"{info.st_dev}:{info.st_ino}"
+            check = """cd -P -- "$1" && [[ "$(/usr/bin/stat -Lc '%d:%i' .)" == "$3" ]] && """
+            expected = {CODEX_ID: (check + 'exec codex resume "$2"', "codex"),
+                        CLAUDE_ID: (check + 'exec claude --resume "$2"', "claude")}
             assert script == expected[identity][0]
             assert params["name"].startswith(f"{expected[identity][1]}-{identity}")
             assert not any(item["name"] == params["name"] for item in state)
@@ -146,7 +149,7 @@ def run_daemon():
             stream.truncate()
             result = entry
             with (directory / "thread-launches.jsonl").open("a") as audit:
-                print(json.dumps({"provider": expected[identity][1], "thread": identity}), file=audit)
+                print(json.dumps({"provider": expected[identity][1], "thread": identity, "argv": params["argv"]}), file=audit)
     print(json.dumps({"version": 0, "id": query["id"], "result": result}))
 
 
