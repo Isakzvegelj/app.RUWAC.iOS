@@ -21,6 +21,7 @@ struct SavedHostConnectionView: View {
 
     let host: SavedHost
     let catalog: HostCatalog
+    @Environment(\.connectionTabActive) private var tabActive
     @State private var request: Request?
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
@@ -72,6 +73,12 @@ struct SavedHostConnectionView: View {
         .task(id: request?.id) {
             guard let request else { return }
             await run(request)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                request = nil
+                sheet = nil
+            }
         }
         .onDisappear { request = nil }
         .sheet(item: $sheet) { sheet in

@@ -96,6 +96,38 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchHostsKeepsPaneNavigationAndUnsentDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint,
+                                    username: "interactive", secondHost: true)
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        draft.tap()
+        draft.typeText("unsent tab draft")
+        app.buttons["Connection Tabs"].tap()
+        app.buttons["Second fixture"].tap()
+        XCTAssertTrue(app.navigationBars["Second fixture"].waitForExistence(timeout: 8))
+        XCTAssertFalse(draft.exists)
+        app.buttons["host-tab-ssh-fixture"].tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "unsent tab draft")
+        app.buttons["Connection Tabs"].tap()
+        app.buttons["Close Current Tab"].tap()
+        XCTAssertTrue(app.navigationBars["Second fixture"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["host-tab-ssh-fixture"].exists)
+    }
+
+    @MainActor
     func testChangedHostKeyBlocksBeforeAuthentication() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(
@@ -110,13 +142,21 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
-    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String) throws -> XCUIApplication {
+    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String, secondHost: Bool = false) throws -> XCUIApplication {
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
             "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
             "socket": "/fixture/socket path",
         ]
-        let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])
+        var hosts = [host]
+        if secondHost {
+            var other = host
+            other["id"] = "second-fixture"
+            other["name"] = "Second fixture"
+            other["username"] = "fixture"
+            hosts.append(other)
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": hosts])
         let app = XCUIApplication()
         app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)

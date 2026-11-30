@@ -5,11 +5,13 @@ struct SavedPaneOutputView: View {
     let session: RuwacSession
     let terminal: TerminalSelection
 
+    @Environment(\.connectionTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
+    @FocusState private var editingDraft: Bool
     @State private var draft = ""
     @State private var colors = true
     @State private var live = true
@@ -41,7 +43,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
+        snapshot?.ended == false && !uncertain && pending == nil && tabActive && scenePhase == .active
     }
 
     var body: some View {
@@ -77,13 +79,23 @@ struct SavedPaneOutputView: View {
             didStart = true
             reconnect()
         }
-        .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
-            guard scenePhase == .active, let credential else { return }
+        .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
+            guard tabActive, scenePhase == .active, let credential else { return }
             await observe(using: credential)
         }
         .task(id: pending?.id) {
             guard let pending else { return }
             await deliver(pending)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                editingDraft = false
+                job = nil
+                checkedOutputAvailable = false
+                passwordPrompt = false
+                confirming = false
+                proposed = nil
+            }
         }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
@@ -125,6 +137,7 @@ struct SavedPaneOutputView: View {
                     .onChange(of: live) { _, _ in refresh() }
                 if job?.acceptsInput == true || !draft.isEmpty {
                     TextField("Terminal input", text: $draft, axis: .vertical)
+                        .focused($editingDraft)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)

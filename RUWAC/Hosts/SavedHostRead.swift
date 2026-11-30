@@ -17,6 +17,7 @@ struct SavedHostRead<Value, Content: View>: View {
     let failureTitle: LocalizedStringKey
     let loadValue: (RuwacClient) async throws -> Value
     @ViewBuilder let content: (Value, @escaping () -> Void) -> Content
+    @Environment(\.connectionTabActive) private var tabActive
     @State private var phase = Phase.ready
     @State private var request: Request?
     @State private var askingForPassword = false
@@ -58,6 +59,12 @@ struct SavedHostRead<Value, Content: View>: View {
         .task(id: request?.id) {
             guard let request else { return }
             await load(request)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                askingForPassword = false
+                cancel()
+            }
         }
         .onDisappear(perform: cancel)
         .sheet(isPresented: $askingForPassword) {

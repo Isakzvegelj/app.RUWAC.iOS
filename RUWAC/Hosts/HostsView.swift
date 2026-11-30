@@ -21,6 +21,7 @@ struct HostsView: View {
 
     let catalog: HostCatalog
     @State private var selection: Selection?
+    @State private var openHosts = OpenHostTabs()
     @State private var sheet: Sheet?
     @State private var choosingFile = false
     @State private var readingFile = false
@@ -67,24 +68,38 @@ struct HostsView: View {
                 }
             }
         } detail: {
-            let savedHost = selectedSavedHost
-            NavigationStack {
-                switch selection {
-                case .demo(let host):
-                    DemoHostView(host: host)
-                case .saved:
-                    if let savedHost {
-                        SavedHostConnectionView(host: savedHost, catalog: catalog)
-                    } else {
-                        ContentUnavailableView("Host Unavailable", systemImage: "server.rack")
+            ZStack {
+                ForEach(openHosts.ids, id: \.self) { id in
+                    if let host = catalog.hosts.first(where: { $0.id == id }) {
+                        let active = selection == .saved(id)
+                        NavigationStack {
+                            SavedHostConnectionView(host: host, catalog: catalog)
+                        }
+                        .id(HostTabIdentity(host))
+                        .environment(\.connectionTabActive, active)
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                        .zIndex(active ? 1 : 0)
                     }
-                case nil:
+                }
+                if case .demo(let host) = selection {
+                    NavigationStack { DemoHostView(host: host) }.id(host)
+                } else if selectedSavedHost == nil {
                     ContentUnavailableView("Choose a Host", systemImage: "server.rack")
                 }
             }
-            // A corrected bookmark invalidates the session path and any pending reads against it.
-            .id(savedHost)
-            .id(selection)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let host = selectedSavedHost, catalog.hosts.count > 1 || openHosts.ids.count > 1 {
+                    connectionBar(host)
+                }
+            }
+        }
+        .onChange(of: selection, initial: true) { _, selected in
+            if case .saved(let id) = selected { openHosts.open(id) }
+        }
+        .onChange(of: catalog.hosts.map(\.id)) { _, ids in
+            openHosts.retain(ids)
         }
         .navigationSplitViewStyle(.balanced)
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json, .plainText, .data]) { result in
@@ -111,6 +126,38 @@ struct HostsView: View {
         } message: {
             Text(importError ?? "")
         }
+    }
+
+    private func connectionBar(_ active: SavedHost) -> some View {
+        HStack {
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(openHosts.ids, id: \.self) { id in
+                        if let host = catalog.hosts.first(where: { $0.id == id }) {
+                            Button(host.name) { selection = .saved(id) }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("host-tab-" + id)
+                                .accessibilityAddTraits(id == active.id ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            Menu {
+                ForEach(catalog.hosts) { host in
+                    Button(host.name) { selection = .saved(host.id) }
+                }
+                Divider()
+                Button("Close Current Tab", systemImage: "xmark") {
+                    let next = openHosts.close(active.id)
+                    selection = next.map { .saved($0) }
+                }
+            } label: {
+                Label("Connection Tabs", systemImage: "square.on.square")
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 4)
+        .background(.bar)
     }
 
     private var selectedSavedHost: SavedHost? {
