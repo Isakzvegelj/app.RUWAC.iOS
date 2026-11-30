@@ -10,6 +10,7 @@ struct SavedPaneOutputView: View {
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
+    @State private var attachingImage = false
     @State private var selectedImage: PanePNG?
     @State private var showingAttachment = false
     @State private var draft = ""
@@ -43,7 +44,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
+        snapshot?.ended == false && !uncertain && pending == nil && !attachingImage && scenePhase == .active
     }
 
     var body: some View {
@@ -70,7 +71,7 @@ struct SavedPaneOutputView: View {
             if snapshot != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Reconnect", systemImage: "link", action: reconnect)
-                        .disabled(pending != nil)
+                        .disabled(pending != nil || attachingImage)
                 }
             }
         }
@@ -95,7 +96,7 @@ struct SavedPaneOutputView: View {
                 NavigationStack {
                     PaneImageComposer(host: host, session: session, pane: terminal.pane, paneTitle: terminal.title,
                                       job: job, transport: SavedSSHTransport(host: host, credential: credential),
-                                      selected: $selectedImage) {
+                                      selected: $selectedImage, attaching: $attachingImage) {
                         uncertain = true
                         checkedOutputAvailable = false
                         refresh()

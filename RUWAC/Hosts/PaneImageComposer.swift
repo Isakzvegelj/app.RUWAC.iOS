@@ -16,6 +16,7 @@ struct PaneImageComposer: View {
     let job: TerminalJob
     let transport: SavedSSHTransport
     @Binding var selected: PanePNG?
+    @Binding var attaching: Bool
     let uncertainDelivery: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -48,6 +49,7 @@ struct PaneImageComposer: View {
                     LabeledContent("Provider", value: approval.agent.provider.title)
                     LabeledContent("Foreground process", value: String(approval.agent.foregroundPID))
                     Button("Attach PNG") {
+                        guard !attaching else { return }
                         self.approval = nil
                         work = Work(step: .attach(approval))
                     }
@@ -70,8 +72,9 @@ struct PaneImageComposer: View {
         }
         .navigationTitle("Attach Image")
         .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(attaching)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(attaching) }
         }
         .fileImporter(isPresented: $browsingFiles, allowedContentTypes: [.image]) { result in
             switch result {
@@ -161,6 +164,9 @@ struct PaneImageComposer: View {
                 approval = PaneImageReview(host: host, agent: agent, image: image)
             case .attach(let review):
                 try check(operation, image: review.image)
+                guard !attaching else { return }
+                attaching = true
+                defer { attaching = false }
                 let receipt = try await transport.attachReviewedImage(review, session: session, pane: pane)
                 if receipt.observed {
                     if selected?.id == review.image.id { selected = nil }
