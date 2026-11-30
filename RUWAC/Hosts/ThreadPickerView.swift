@@ -42,7 +42,7 @@ struct ThreadPickerView: View {
             if attempt != nil { ProgressView("Opening Picker…") }
             if let issue { Text(verbatim: issue) }
         }
-        .navigationTitle("Resume an Agent Thread")
+        .navigationTitle("Provider Picker")
         .confirmationDialog("Open a new \(provider.title) window?", isPresented: $reviewing, titleVisibility: .visible) {
             Button("Open Thread Picker") {
                 if host.auth == .password { authenticating = true }

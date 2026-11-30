@@ -27,7 +27,7 @@ struct SavedSessionInventoryView: View {
             NavigationLink {
                 ThreadPickerView(host: host, session: session)
             } label: {
-                Label("Resume an Agent Thread", systemImage: "bubble.left.and.bubble.right")
+                Label("Open Provider Picker", systemImage: "bubble.left.and.bubble.right")
             }
             if windows.isEmpty {
                 ContentUnavailableView("No Windows or Panes", systemImage: "rectangle.stack")

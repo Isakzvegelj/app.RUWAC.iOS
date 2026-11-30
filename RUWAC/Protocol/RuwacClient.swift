@@ -119,7 +119,7 @@ struct RuwacClient: Sendable {
     }
 
     func openThreadPicker(_ provider: ThreadProvider, in session: RuwacSession, operation: UUID) async throws -> RuwacPane {
-        let sessions = try await sessions()
+        let sessions = try await self.sessions()
         guard sessions.contains(where: { $0.id == session.id }) else { throw ThreadPickerError.sessionChanged }
         let opened: ThreadPickerResult
         do {

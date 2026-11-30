@@ -1,9 +1,6 @@
 import Foundation
 
-enum ThreadProvider: String, CaseIterable, Identifiable {
-    case codex, claude
-
-    var id: Self { self }
+extension ThreadProvider {
     var title: String { self == .codex ? "Codex" : "Claude Code" }
     var windowTitle: String { "\(title) Resume" }
     var arguments: [String] {

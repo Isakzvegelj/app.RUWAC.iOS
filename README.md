@@ -14,6 +14,11 @@ output. On a verified running process, review a draft and confirm **Paste and
 Send Enter**, or send a key from **Keys** with confirmation. **Reconnect** keeps the draft and
 requires the same pane and process before restoring input.
 
+Open **Saved Threads** on a verified host or **Threads** from a terminal.
+Choose Codex or Claude, search saved names and folders, and confirm the exact
+thread before resuming. RUWAC opens or reuses a separate terminal for that
+thread. Closing it returns to the original terminal and its draft.
+
 Open **Workbench → Workshop → Pane 1** to see a read-only color snapshot.
 Use **Terminal options** to turn colors off or **Fullscreen terminal** to expand
 the output. **Archived session** contains saved output. **Empty host** and

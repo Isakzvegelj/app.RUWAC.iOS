@@ -64,6 +64,26 @@ struct SavedSSHTransport: RuwacTransport {
         return try ProtocolFrame.encode(output)
     }
 
+    func exchangeThreads(_ request: ThreadRequest) async throws -> Data {
+        try host.validate(requireUsername: true)
+        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
+        let url = Bundle.main.url(forResource: "saved-threads", withExtension: "py")
+        guard let url else { throw SavedThreadError.helperUnavailable }
+        let helper = try String(contentsOf: url, encoding: .utf8)
+        let input = try JSONEncoder().encode(request)
+        guard input.count <= 16_384 else { throw SavedThreadError.invalidRequest }
+        do {
+            return try await SSHOperation(host: host, credential: credential, input: input,
+                                          command: "exec python3 -c " + shellQuote(helper), timeout: .seconds(60)).run()
+        } catch SavedSSHError.commandUnavailable {
+            throw SavedThreadError.pythonUnavailable
+        }
+    }
+
+    private func shellQuote(_ argument: String) -> String {
+        "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     private func permits(_ request: RuwacRequest) -> Bool {
         if request.method == .sendText || request.method == .sendKey {
             return permitsInput(request)
@@ -123,10 +143,9 @@ struct SavedSSHTransport: RuwacTransport {
     }
 
     var command: String {
-        func quote(_ argument: String) -> String { "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let arguments = host.socket.isEmpty ? " request" : " --socket \(quote(host.socket)) request"
+        let arguments = host.socket.isEmpty ? " request" : " --socket \(shellQuote(host.socket)) request"
         guard host.executable == SavedHost.defaultExecutable else {
-            return "exec \(quote(host.executable))" + arguments
+            return "exec \(shellQuote(host.executable))" + arguments
         }
         return #"for ruwac_bin in /usr/bin/ruwac /usr/local/bin/ruwac "$HOME/.local/bin/ruwac"; do "#
             + #"if [ -x "$ruwac_bin" ]; then exec "$ruwac_bin""# + arguments + "; fi; done; exec ruwac" + arguments
@@ -141,6 +160,7 @@ private final class SSHOperation: @unchecked Sendable,
     private let input: Data
     private let command: String
     private let result: EventLoopPromise<Data>
+    private let timeout: TimeAmount
     private var credential: SSHCredential?
     private var timer: Scheduled<Void>?
     private var parent: (any Channel)?
@@ -148,11 +168,12 @@ private final class SSHOperation: @unchecked Sendable,
     private var verifiedHostKey = false
     private var verificationError: SavedSSHError?
 
-    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String) {
+    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String, timeout: TimeAmount = .seconds(20)) {
         self.host = host
         self.credential = credential
         self.input = input
         self.command = command
+        self.timeout = timeout
         result = loop.makePromise()
     }
 
@@ -169,7 +190,7 @@ private final class SSHOperation: @unchecked Sendable,
 
     private func start() {
         guard !finished else { return }
-        timer = loop.scheduleTask(in: .seconds(20)) { self.finish(.failure(SavedSSHError.timeout)) }
+        timer = loop.scheduleTask(in: timeout) { self.finish(.failure(SavedSSHError.timeout)) }
         ClientBootstrap(group: loop)
             .connectTimeout(.seconds(10))
             .channelOption(ChannelOptions.autoRead, value: false)
