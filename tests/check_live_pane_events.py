@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
         assert set(event) == {"version", "event", "revision"}
         assert event["version"] == 0 and event["event"] == "state.changed" and event["revision"] > revision
         revision = event["revision"]
-        captured = request("pane.capture", {"pane": pane, "lines": 20, "buffer": "active"})
+        captured = request("pane.capture", {"pane": pane, "lines": 200, "buffer": "active"})
         if "changed" in captured["text"]:
             break
         assert time.monotonic() < deadline
