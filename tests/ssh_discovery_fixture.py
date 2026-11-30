@@ -21,6 +21,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
 
 
+IMAGE_USERS = {"image-receipt", "image-bad-receipt"}
+IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
+IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
 INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
@@ -54,6 +57,7 @@ PANES = [
 
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
+        self.image_command = None
         self.password = password
         self.authorized_key = authorized_key
         self.audit = audit
@@ -66,7 +70,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE | IMAGE_USERS
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
@@ -85,6 +89,10 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
+        if self.username in IMAGE_USERS and command in {IMAGE_STAGE, COMMAND.removesuffix(b"request") + b"image-receive"}:
+            self.image_command = command
+            self.command_ready.set()
+            return True
         thread_fixture = self.thread_fixtures.get(self.username)
         self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         accepted = command == COMMAND or self.is_thread_command
@@ -141,6 +149,20 @@ class Terminal:
 
 def discovery_reply(query, username, audit, terminal, threads=None):
     method, params = query["method"], query["params"]
+    if username in IMAGE_USERS:
+        assert query["version"] == 0
+        if method == "schema":
+            assert params == {}
+            result = {"methods": ["pane.attachImage", "agent.probe"]}
+        else:
+            assert params == {"pane": RUNNING_PANE}
+            if method == "agent.probe":
+                result = {"pane": RUNNING_PANE, "selected": True, "process_detected": True,
+                          "adapter": "codex", "foreground_pid": 901}
+            else:
+                assert method == "job.query"
+                result = terminal.request(method, params, username, None)
+        return {"version": 0, "id": query["id"], "result": result}, 0
     operation = query.get("idempotency_key")
     if threads is not None and method in {"window.list", "pane.list", "pane.capture", "job.query"}:
         result = threads.read(method, params)
@@ -225,7 +247,26 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
             body = incoming.read(LIMIT + 1)
         assert len(body) <= LIMIT
         threads = thread_fixtures.get(fixture.username)
-        if fixture.is_thread_command:
+        if fixture.image_command == IMAGE_STAGE:
+            assert not body
+            output, status = IMAGE_DIRECTORY.encode(), 0
+        elif fixture.image_command:
+            size = int.from_bytes(body[:4], "big")
+            assert 0 < size <= 8192
+            header = json.loads(body[4:4 + size])
+            png = body[4 + size:]
+            assert png.startswith(b"\x89PNG\r\n\x1a\n") and hashlib.sha256(png).hexdigest() == header["sha256"]
+            assert header["bytes"] == len(png) and (header["width"], header["height"]) == (1, 1)
+            assert header["pane"] == RUNNING_PANE and header["foreground_pid"] == 901
+            assert header["directory"] == IMAGE_DIRECTORY
+            receipt = {key: header[key] for key in ("pane", "sha256", "bytes", "width", "height")}
+            receipt.update(path=IMAGE_DIRECTORY + "/" + "a" * 32 + ".png", adapter="codex", queued=True,
+                           draft_attachment_observed=True, consumed=False, submitted=False, file_mode=0o600,
+                           directory_mode=0o700)
+            if fixture.username == "image-bad-receipt":
+                receipt["pane"] = SHELL_PANE
+            output, status = json.dumps({"version": 0, "id": header["id"], "result": receipt}).encode(), 0
+        elif fixture.is_thread_command:
             assert threads is not None and len(body) <= 16_384
             output, status = threads.run(body, audit), 0
             if fixture.username == "threads-loss" and json.loads(body)["action"] == "resume":

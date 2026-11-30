@@ -154,6 +154,32 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertTrue(snapshot.text.contains("Enter receipts 1"))
     }
 
+    func testReviewedPNGFrameAndReceiptOverPinnedSSH() async throws {
+        let fixture = try Fixture.read()
+        let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
+        let image = PanePNG(bytes: bytes, sha256: "c3ec764cf81143674982800a03cd0d67764e37632c7de139da4a6e38be2e57a4", width: 1, height: 1)
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
+        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
+                             window: "window_" + String(repeating: "1", count: 32), ended: false)
+        for username in ["image-receipt", "image-bad-receipt"] {
+            let host = fixture.host(username: username)
+            let transport = SavedSSHTransport(host: host, credential: .password(fixture.password))
+            let client = RuwacClient(transport: transport)
+            let job = try await client.terminalJob(session: session, pane: pane)
+            let target = try await client.imageTarget(session: session, pane: pane, reviewedJob: job)
+            let review = PaneImageReview(host: host, agent: target, image: image)
+            do {
+                let receipt = try await transport.attachReviewedImage(review, session: session, pane: pane)
+                XCTAssertEqual(username, "image-receipt")
+                XCTAssertTrue(receipt.observed)
+                XCTAssertFalse(receipt.submitted)
+            } catch let error as PaneImageError {
+                XCTAssertEqual(username, "image-bad-receipt")
+                XCTAssertEqual(error, .uncertain)
+            }
+        }
+    }
+
     func testCustomSocketIsShellQuoted() {
         let host = SavedHost(
             name: "Test", hostname: "node.example", username: "test",
