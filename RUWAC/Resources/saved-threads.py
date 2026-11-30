@@ -166,28 +166,25 @@ def claude_metadata(path, index, remaining):
     if remaining[0] > 0:
         with path.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
-            head = stream.read(min(size, remaining[0], 65_536))
-            remaining[0] -= len(head)
-            lines = head.splitlines()
-            if len(head) < size and not head.endswith(b"\n"):
-                lines = lines[:-1]
-            tail_size = min(max(0, size - len(head)), remaining[0], 65_536)
-            if tail_size:
-                start = size - tail_size
-                # A line beginning exactly at the tail boundary is a complete metadata record.
-                if start == len(head):
-                    at_boundary = head.endswith(b"\n")
-                else:
-                    # Include the preceding byte within the original scan budget.
-                    start += 1
-                    tail_size -= 1
-                    stream.seek(start - 1)
-                    at_boundary = stream.read(1) == b"\n"
-                    remaining[0] -= 1
-                tail = stream.read(tail_size)
-                remaining[0] -= len(tail)
-                tail_lines = tail.splitlines()
-                lines.extend(tail_lines if at_boundary else tail_lines[1:])
+            budget = min(size, remaining[0], 131_072)
+            if budget == size:
+                data = stream.read(size)
+                remaining[0] -= len(data)
+                lines = data.splitlines()
+            else:
+                head = stream.read(min(65_536, budget))
+                remaining[0] -= len(head)
+                lines = head.splitlines()
+                if not head.endswith(b"\n"):
+                    lines = lines[:-1]
+                tail_size = budget - len(head)
+                if tail_size:
+                    stream.seek(size - tail_size)
+                    tail = stream.read(tail_size)
+                    remaining[0] -= len(tail)
+                    # The first byte provides boundary context for the rest of the tail.
+                    tail_lines = tail[1:].splitlines()
+                    lines.extend(tail_lines if tail.startswith(b"\n") else tail_lines[1:])
         for entry in objects(lines):
             if entry.get("sessionId") not in (None, path.stem):
                 continue

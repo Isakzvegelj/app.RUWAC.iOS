@@ -26,6 +26,10 @@ class ThreadMetadataBoundaries(unittest.TestCase):
         tail = json.dumps({"cwd": "/new project"}).encode() + b"\n"
         self.assertEqual(self.metadata(head + tail)["folder"], "/new project")
 
+    def test_complete_metadata_record_can_cross_the_former_split(self):
+        record = b'{"cwd":"/split"}\n'
+        self.assertEqual(self.metadata(b" " * 65529 + b"\n" + record)["folder"], "/split")
+
     def test_separated_tail_keeps_first_complete_sidechain_marker(self):
         tail = b'{"isSidechain":true}\n'.ljust(65535, b" ")
         self.assertIsNone(self.metadata(b" " * 72000 + b"\n" + tail))
