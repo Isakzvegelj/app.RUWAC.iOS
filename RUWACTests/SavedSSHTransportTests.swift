@@ -154,6 +154,17 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertTrue(snapshot.text.contains("Enter receipts 1"))
     }
 
+    func testPaneRoutePreservesExactLinuxSocketBytesAndLegacyBehavior() throws {
+        let path = "/run/user/1000/ruwac/e\u{301}.sock "
+        XCTAssertEqual(Array(try SavedSSHTransport.paneSocket(from: Data((path + "\0").utf8)).utf8), Array(path.utf8))
+        let status = #"{"version":0,"result":{"machine":{"route_for_new_sessions":"/run/ruwac/2.sock"}}}"#
+        XCTAssertEqual(try SavedSSHTransport.paneSocket(from: Data(status.utf8)), "/run/ruwac/2.sock")
+        XCTAssertEqual(try SavedSSHTransport.paneSocket(from: Data(#"{"version":0,"result":{}}"#.utf8)), "")
+        for invalid in ["\0", "relative\0", "/tmp/bad\n\0", "/" + String(repeating: "x", count: 107) + "\0"] {
+            XCTAssertThrowsError(try SavedSSHTransport.paneSocket(from: Data(invalid.utf8)))
+        }
+    }
+
     func testCustomSocketIsShellQuoted() {
         let host = SavedHost(
             name: "Test", hostname: "node.example", username: "test",
