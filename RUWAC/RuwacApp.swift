@@ -103,7 +103,7 @@ private struct SnapshotView: View {
     @State private var colors = true
 
     var body: some View {
-        RemoteContent(loading: "Loading snapshot…", failure: "Couldn't Load Snapshot") {
+        RemoteContent(loading: "Loading snapshot…", failure: "Couldn't Load Snapshot", retainDuringRefresh: true) {
             try await client.snapshot(of: terminal.pane, format: .ansi)
         } content: { snapshot, refresh in
             SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, colors: $colors, refresh: refresh)
@@ -121,6 +121,7 @@ struct SnapshotPresentation: View {
     let refresh: () -> Void
     var statusOverride: LocalizedStringKey? = nil
     var canFollow = false
+    var canRefreshFullscreen = true
 
     @State private var fullscreen = false
     @State private var following = true
@@ -162,10 +163,19 @@ struct SnapshotPresentation: View {
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
+                        ToolbarItem(placement: .principal) {
+                            VStack {
+                                Text(verbatim: title).font(.headline).lineLimit(1)
+                                Text(status).font(.caption).lineLimit(1)
+                            }
+                        }
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Exit fullscreen") { fullscreen = false }
                         }
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            refreshButton(refresh)
+                                .accessibilityIdentifier("fullscreen-refresh")
+                                .disabled(!canRefreshFullscreen)
                             Menu {
                                 terminalOptions
                             } label: {
@@ -246,6 +256,7 @@ private struct RemoteContent<Value, Content: View>: View {
 
     let loading: LocalizedStringKey
     let failure: LocalizedStringKey
+    let retainDuringRefresh: Bool
     let load: @MainActor () async throws -> Value
     let content: (Value, @escaping () -> Void) -> Content
     @State private var phase = Phase.loading
@@ -254,11 +265,13 @@ private struct RemoteContent<Value, Content: View>: View {
     init(
         loading: LocalizedStringKey,
         failure: LocalizedStringKey,
+        retainDuringRefresh: Bool = false,
         load: @escaping @MainActor () async throws -> Value,
         @ViewBuilder content: @escaping (Value, @escaping () -> Void) -> Content
     ) {
         self.loading = loading
         self.failure = failure
+        self.retainDuringRefresh = retainDuringRefresh
         self.load = load
         self.content = content
     }
@@ -296,6 +309,10 @@ private struct RemoteContent<Value, Content: View>: View {
     }
 
     private func reload() {
+        if case .loaded = phase, retainDuringRefresh {
+            attempt += 1
+            return
+        }
         phase = .loading
         attempt += 1
     }

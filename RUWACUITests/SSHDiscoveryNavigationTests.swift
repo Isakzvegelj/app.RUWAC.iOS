@@ -90,6 +90,35 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
     }
 
+    @MainActor
+    func testManualRefreshUpdatesFullscreenWhileAutomaticRefreshIsPaused() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "interactive")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let toggle = app.switches["Auto-refresh output"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        if toggle.switches.firstMatch.exists { toggle.switches.firstMatch.tap() } else { toggle.tap() }
+        app.buttons["Fullscreen terminal"].tap()
+        let output = app.staticTexts["fullscreen-snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Live tick"))
+        let before = output.label
+        app.buttons["fullscreen-refresh"].tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@ AND label CONTAINS %@", before, "Live tick"), object: output)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+        let after = output.label
+        app.buttons["Exit fullscreen"].tap()
+        XCTAssertEqual(app.staticTexts["snapshot-output"].label, after)
+    }
+
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element)
         return XCTWaiter.wait(for: [expected], timeout: 12) == .completed
