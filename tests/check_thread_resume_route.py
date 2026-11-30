@@ -1,4 +1,5 @@
 """Verify direct saved-thread resume after an implicit route change on two real daemons."""
+import argparse
 from contextlib import ExitStack
 import json
 import os
@@ -11,7 +12,13 @@ import uuid
 
 from thread_daemon_fixture import ThreadFixture
 
-binary = Path(sys.argv[1]).resolve(strict=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--live-events", action="store_true", help="Also exercise the live observation contribution's event relay")
+args = parser.parse_args()
+binary = args.binary.resolve(strict=True)
+if args.live_events:
+    from relay_frames import read_frame, relay_script
 
 
 def stop(process):
@@ -33,7 +40,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
     commands = root / "commands"
     commands.mkdir()
     shell = commands / "bash"
-    shell.write_text('#!/bin/sh\nprintf "fixture resume %s\\n" "$5"\nread -r line\n')
+    shell.write_text('#!/bin/sh\nprintf "fixture resume %s\\n" "$5"\nread -r line\nprintf "observed resume %s\\n" "$5"\nread -r line\n')
     shell.chmod(0o700)
     env = dict(fixture.environment, PATH=str(commands), XDG_RUNTIME_DIR=temp, XDG_STATE_HOME=temp)
 
@@ -84,6 +91,29 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
         while thread["id"] not in rpc(route, "pane.capture", {"pane": pane["id"], "lines": 200})["text"]:
             assert time.monotonic() < deadline, "fixture shell did not receive reviewed thread"
             time.sleep(.02)
+        if args.live_events:
+            ident = str(uuid.uuid4())
+            observer = subprocess.Popen([sys.executable, "-u", "-c", relay_script(), route, ident],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+            try:
+                ack = read_frame(observer.stdout)
+                assert ack["id"] == ident and ack["version"] == 0 and ack["result"]["subscribed"] is True
+                revision = ack["result"]["revision"]
+                assert rpc(route, "pane.sendKey", {"pane": pane["id"], "key": "Enter"})["queued"]
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    event = read_frame(observer.stdout)
+                    assert event["event"] == "state.changed" and event["revision"] > revision
+                    revision = event["revision"]
+                    output = rpc(route, "pane.capture", {"pane": pane["id"], "lines": 200})
+                    if "observed resume " + thread["id"] in output["text"]:
+                        break
+                else:
+                    raise AssertionError("The reviewed daemon did not report new resumed-pane output")
+                observer.stdin.close()
+                assert observer.wait(timeout=3) == 0
+            finally:
+                stop(observer)
         second = saved(provider, "resume", **reviewed)
         assert second == dict(first, created=False)
     assert rpc(replacement, "session.list", {}) == []
