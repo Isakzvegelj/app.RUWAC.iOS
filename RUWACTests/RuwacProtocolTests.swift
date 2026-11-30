@@ -109,10 +109,10 @@ struct RuwacProtocolTests {
 }
 
 private actor CaptureRequests: RuwacTransport {
-    private(set) var queries: [ReadRequest] = []
+    private(set) var queries: [RuwacRequest] = []
 
     func exchange(_ request: Data) throws -> Data {
-        let query = try JSONDecoder().decode(ReadRequest.self, from: ProtocolFrame.decode(request))
+        let query = try JSONDecoder().decode(RuwacRequest.self, from: ProtocolFrame.decode(request))
         queries.append(query)
         let body = query.params.format == .ansi
             ? #""error":{"code":"INVALID_PARAMS","message":"Unexpected format"}"#

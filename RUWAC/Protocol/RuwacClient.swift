@@ -58,7 +58,7 @@ struct RuwacClient: Sendable {
     }
 
     func inventory(in session: RuwacSession) async throws -> [SessionWindow] {
-        let parameters = ReadRequest.Parameters(session: session.id)
+        let parameters = RuwacRequest.Parameters(session: session.id)
         let windows: [RuwacWindow] = try await request(.windows, parameters)
         let panes: [RuwacPane] = try await request(.panes, parameters)
         let panesByID = Dictionary(grouping: panes, by: \.id)
@@ -79,8 +79,8 @@ struct RuwacClient: Sendable {
     func snapshot(
         of pane: RuwacPane, format: CaptureFormat = .plain
     ) async throws -> PaneSnapshot {
-        var parameters = ReadRequest.Parameters(
-            pane: pane.id, lines: ReadRequest.snapshotLines, buffer: "active", format: format == .ansi ? .ansi : nil
+        var parameters = RuwacRequest.Parameters(
+            pane: pane.id, lines: RuwacRequest.snapshotLines, buffer: "active", format: format == .ansi ? .ansi : nil
         )
         let snapshot: PaneSnapshot
         do {
@@ -99,10 +99,11 @@ struct RuwacClient: Sendable {
     }
 
     private func request<Result: Decodable>(
-        _ method: ReadRequest.Method, _ params: ReadRequest.Parameters = .init()
+        _ method: RuwacRequest.Method, _ params: RuwacRequest.Parameters = .init(),
+        operation: String? = nil
     ) async throws -> Result {
         try Task.checkCancellation()
-        let query = ReadRequest(version: 0, id: UUID().uuidString, method: method, params: params)
+        let query = RuwacRequest(version: 0, id: UUID().uuidString, method: method, params: params, operation: operation)
         let requestFrame = try ProtocolFrame.encode(JSONEncoder().encode(query))
         let replyFrame = try await transport.exchange(requestFrame)
         try Task.checkCancellation()
@@ -116,6 +117,48 @@ struct RuwacClient: Sendable {
         guard reply.version == 0, reply.id == query.id else { throw WireError.invalidReply }
         return try reply.outcome.get()
     }
+
+    func terminalJob(session: RuwacSession, pane: RuwacPane) async throws -> TerminalJob {
+        let job: TerminalJob = try await request(.job, .init(pane: pane.id))
+        guard job.session == session.id, job.window == pane.window, job.pane == pane.id else {
+            throw TerminalInputError.targetChanged
+        }
+        return job
+    }
+
+    func submit(_ input: TerminalInput, to target: TerminalJob, session: RuwacSession, pane: RuwacPane) async throws {
+        try await verify(target, session: session, pane: pane)
+        let operation = UUID().uuidString
+        do {
+            if case .text(let draft) = input {
+                guard let paste = TerminalInput.bracketed(draft) else { throw TerminalInputError.invalidDraft }
+                let receipt: PasteReceipt = try await request(.sendText, .init(pane: pane.id, text: paste),
+                                                                operation: operation + "-paste")
+                guard receipt.queuedBytes == paste.utf8.count else { throw WireError.invalidReply }
+                try await verify(target, session: session, pane: pane)
+            }
+            let receipt: KeyReceipt = try await request(.sendKey, .init(pane: pane.id, key: "Enter"),
+                                                        operation: operation + "-enter")
+            guard receipt.queued else { throw WireError.invalidReply }
+        } catch TerminalInputError.invalidDraft {
+            throw TerminalInputError.invalidDraft
+        } catch {
+            throw TerminalInputError.deliveryUncertain
+        }
+    }
+
+    private func verify(_ target: TerminalJob, session: RuwacSession, pane: RuwacPane) async throws {
+        let current = try await terminalJob(session: session, pane: pane)
+        guard target.acceptsInput, current.acceptsInput, current.sameProcess(as: target),
+              current.foreground == target.foreground else { throw TerminalInputError.targetChanged }
+    }
+
+    private struct PasteReceipt: Decodable {
+        let queuedBytes: Int
+        enum CodingKeys: String, CodingKey { case queuedBytes = "queued_bytes" }
+    }
+
+    private struct KeyReceipt: Decodable { let queued: Bool }
 }
 
 struct SessionWindow: Identifiable {
@@ -124,7 +167,7 @@ struct SessionWindow: Identifiable {
     let panes: [RuwacPane]
 }
 
-struct ReadRequest: Codable {
+struct RuwacRequest: Codable {
     static let snapshotLines = 200
 
     enum Method: String, Codable {
@@ -132,6 +175,9 @@ struct ReadRequest: Codable {
         case windows = "window.list"
         case panes = "pane.list"
         case capture = "pane.capture"
+        case job = "job.query"
+        case sendText = "pane.sendText"
+        case sendKey = "pane.sendKey"
     }
 
     struct Parameters: Codable, Equatable {
@@ -140,12 +186,20 @@ struct ReadRequest: Codable {
         var lines: Int? = nil
         var buffer: String? = nil
         var format: CaptureFormat? = nil
+        var text: String? = nil
+        var key: String? = nil
     }
 
     let version: Int
     let id: String
     let method: Method
     let params: Parameters
+    var operation: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case version, id, method, params
+        case operation = "idempotency_key"
+    }
 }
 
 struct RPCError: LocalizedError, Codable, Equatable {

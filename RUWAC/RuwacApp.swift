@@ -119,11 +119,13 @@ struct SnapshotPresentation: View {
     let isDemo: Bool
     @Binding var colors: Bool
     let refresh: () -> Void
+    var statusOverride: LocalizedStringKey? = nil
 
     @State private var fullscreen = false
 
     private var status: LocalizedStringKey {
         if snapshot.ended { return "Saved output · Read-only" }
+        if let statusOverride { return statusOverride }
         return isDemo ? "Demo snapshot · Read-only" : "Live snapshot · Read-only"
     }
 

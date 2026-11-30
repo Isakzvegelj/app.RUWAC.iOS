@@ -9,7 +9,7 @@ struct FixtureTransport: RuwacTransport {
         guard host != .unavailable else { throw FixtureError.unavailable }
 
         let payload = try ProtocolFrame.decode(request)
-        let query = try JSONDecoder().decode(ReadRequest.self, from: payload)
+        let query = try JSONDecoder().decode(RuwacRequest.self, from: payload)
         var reply: [String: Any] = ["version": 0, "id": query.id]
 
         switch query.method {
@@ -25,12 +25,13 @@ struct FixtureTransport: RuwacTransport {
         return try ProtocolFrame.encode(JSONSerialization.data(withJSONObject: reply))
     }
 
-    private func fixtureResult(for query: ReadRequest) throws -> Any? {
+    private func fixtureResult(for query: RuwacRequest) throws -> Any? {
         guard let url = Bundle.main.url(forResource: "FixtureReplies", withExtension: "json"),
               let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
             throw FixtureError.missingData
         }
         switch query.method {
+        case .job, .sendText, .sendKey: return nil
         case .sessions: return fixture["sessions"]
         case .windows, .panes:
             guard let session = query.params.session else { return nil }

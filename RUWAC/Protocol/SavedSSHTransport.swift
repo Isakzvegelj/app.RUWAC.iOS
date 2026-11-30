@@ -38,6 +38,7 @@ enum SSHCredential: Sendable {
 struct SavedSSHTransport: RuwacTransport {
     let host: SavedHost
     let credential: SSHCredential
+    var allowsTerminalInput = false
 
     static func fingerprint(for host: SavedHost) async throws -> String {
         try host.validate(requireUsername: true)
@@ -53,8 +54,8 @@ struct SavedSSHTransport: RuwacTransport {
     func exchange(_ frame: Data) async throws -> Data {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
-        let request = try JSONDecoder().decode(ReadRequest.self, from: ProtocolFrame.decode(frame))
-        guard request.version == 0, Self.permitsRead(request) else {
+        let request = try JSONDecoder().decode(RuwacRequest.self, from: ProtocolFrame.decode(frame))
+        guard request.version == 0, permits(request) else {
             throw SavedSSHError.remoteFailure
         }
         let input = try JSONEncoder().encode(request)
@@ -62,7 +63,11 @@ struct SavedSSHTransport: RuwacTransport {
         return try ProtocolFrame.encode(output)
     }
 
-    private static func permitsRead(_ request: ReadRequest) -> Bool {
+    private func permits(_ request: RuwacRequest) -> Bool {
+        if request.method == .sendText || request.method == .sendKey {
+            return permitsInput(request)
+        }
+        guard request.operation == nil else { return false }
         switch request.method {
         case .sessions:
             return request.params == .init()
@@ -75,9 +80,31 @@ struct SavedSSHTransport: RuwacTransport {
                 return false
             }
             return request.params == .init(
-                pane: pane, lines: ReadRequest.snapshotLines, buffer: "active", format: request.params.format
+                pane: pane, lines: RuwacRequest.snapshotLines, buffer: "active", format: request.params.format
             )
+        case .job:
+            guard let pane = request.params.pane, pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else {
+                return false
+            }
+            return request.params == .init(pane: pane)
+        case .sendText, .sendKey:
+            return false
         }
+    }
+
+    private func permitsInput(_ request: RuwacRequest) -> Bool {
+        guard allowsTerminalInput, let pane = request.params.pane,
+              pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil,
+              let operation = request.operation else { return false }
+        let suffix = request.method == .sendText ? "-paste" : "-enter"
+        guard operation.hasSuffix(suffix), UUID(uuidString: String(operation.dropLast(suffix.count))) != nil else {
+            return false
+        }
+        if request.method == .sendText {
+            guard let text = request.params.text, TerminalInput.isBracketed(text) else { return false }
+            return request.params == .init(pane: pane, text: text)
+        }
+        return request.params == .init(pane: pane, key: "Enter")
     }
 
     var command: String {

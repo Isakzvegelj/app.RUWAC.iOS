@@ -45,11 +45,54 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         app.buttons["Terminal options"].tap()
         app.buttons["Turn terminal colors off"].tap()
         app.buttons["Refresh"].tap()
-        try signIn(app, password: fixture.password)
         XCTAssertTrue(output.waitForExistence(timeout: 12))
         XCTAssertEqual(output.label, "SSH running pane output")
         app.buttons["Terminal options"].tap()
         XCTAssertTrue(app.buttons["Turn terminal colors on"].exists)
+    }
+
+    @MainActor
+    func testConfirmedInputLiveOutputAndReconnectPreserveTheDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "reconnect")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let input = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        input.tap()
+        input.typeText("hello")
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Live tick 3"))
+        XCTAssertTrue(app.staticTexts["Disconnected · Last output"].waitForExistence(timeout: 15))
+        XCTAssertEqual(input.value as? String, "hello")
+        XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
+        app.buttons["Reconnect"].tap()
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 0"))
+        XCTAssertEqual(input.value as? String, "hello")
+        let send = app.buttons["Send to terminal"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+        send.tap()
+        let confirmation = app.buttons["Paste and Send Enter"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        XCTAssertTrue(output.label.contains("Enter receipts 0"))
+        confirmation.tap()
+        XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
+    }
+
+    private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element)
+        return XCTWaiter.wait(for: [expected], timeout: 12) == .completed
     }
 
     @MainActor

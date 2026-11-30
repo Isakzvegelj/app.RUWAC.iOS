@@ -85,7 +85,7 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
-    func testSavedTransportRejectsOutOfScopeReadRequests() async throws {
+    func testSavedTransportRejectsOutOfScopeRuwacRequests() async throws {
         let host = SavedHost(
             name: "Test", hostname: "127.0.0.1", port: 1, username: "test",
             fingerprint: "SHA256:" + String(repeating: "A", count: 43)
@@ -93,7 +93,7 @@ final class SavedSSHTransportTests: XCTestCase {
         let transport = SavedSSHTransport(host: host, credential: .password("fixture-only"))
         let session = "session_" + String(repeating: "1", count: 32)
         let pane = "pane_" + String(repeating: "1", count: 32)
-        let cases: [(ReadRequest.Method, ReadRequest.Parameters)] = [
+        let cases: [(RuwacRequest.Method, RuwacRequest.Parameters)] = [
             (.capture, .init(pane: pane, lines: 200)),
             (.capture, .init(pane: pane, lines: 201, buffer: "active")),
             (.capture, .init(pane: pane, lines: 200, buffer: "primary")),
@@ -103,9 +103,11 @@ final class SavedSSHTransportTests: XCTestCase {
             (.windows, .init()),
             (.windows, .init(session: "other")),
             (.panes, .init(session: session, pane: "other")),
+            (.sendKey, .init(pane: pane, key: "Enter")),
+            (.job, .init(pane: pane, text: "unexpected")),
         ]
         for (method, parameters) in cases {
-            let query = ReadRequest(version: 0, id: UUID().uuidString, method: method, params: parameters)
+            let query = RuwacRequest(version: 0, id: UUID().uuidString, method: method, params: parameters)
             let frame = try ProtocolFrame.encode(JSONEncoder().encode(query))
             do {
                 _ = try await transport.exchange(frame)
@@ -113,6 +115,33 @@ final class SavedSSHTransportTests: XCTestCase {
             } catch let error as SavedSSHError {
                 XCTAssertEqual(error, .remoteFailure)
             }
+        }
+    }
+
+    func testInputChecksForegroundAndNeverContinuesAfterAnUncertainPaste() async throws {
+        let fixture = try Fixture.read()
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
+        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
+                             window: "window_" + String(repeating: "1", count: 32), ended: false)
+        let text = "plain ž\nsecond line"
+        XCTAssertNotNil(TerminalInput.bracketed(text))
+        XCTAssertNil(TerminalInput.bracketed("bad\u{1B}[201~"))
+        XCTAssertNil(TerminalInput.bracketed(String(repeating: "é", count: 16_385)))
+        for (username, expected) in [
+            ("changed-target", TerminalInputError.targetChanged),
+            ("lost-paste", .deliveryUncertain),
+        ] {
+            let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),
+                credential: .password(fixture.password), allowsTerminalInput: true))
+            let target = try await client.terminalJob(session: session, pane: pane)
+            do {
+                try await client.submit(.text(text), to: target, session: session, pane: pane)
+                XCTFail("The input should have stopped")
+            } catch let error as TerminalInputError {
+                XCTAssertEqual(error, expected)
+            }
+            let snapshot = try await client.snapshot(of: pane)
+            XCTAssertTrue(snapshot.text.contains("Enter receipts 0"))
         }
     }
 

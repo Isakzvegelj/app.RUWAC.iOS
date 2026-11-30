@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 USERNAME = "fixture"
+INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -62,7 +63,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"}
+        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
@@ -88,11 +89,65 @@ class Fixture(paramiko.ServerInterface):
         return accepted
 
 
-def discovery_reply(query, username, audit):
+class Terminal:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.captures = {}
+        self.jobs = {}
+        self.entered = {}
+
+    def request(self, method, params, username, operation):
+        with self.lock:
+            if method == "job.query":
+                assert operation is None and params == {"pane": RUNNING_PANE}
+                count = self.jobs.get(username, 0) + 1
+                self.jobs[username] = count
+                return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
+                        "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
+                        "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
+                                       "command": "fixture-shell"}}
+            match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter)", operation or "")
+            assert match and params.get("pane") == RUNNING_PANE
+            uuid.UUID(match[1])
+            if method == "pane.sendText":
+                assert match[2] == "paste" and set(params) == {"pane", "text"}
+                text = params["text"]
+                assert text.startswith("\x1b[200~") and text.endswith("\x1b[201~")
+                if username == "lost-paste":
+                    raise EOFError("simulated lost reply after accepting paste")
+                return {"queued_bytes": len(text.encode())}
+            assert method == "pane.sendKey" and match[2] == "enter"
+            assert params == {"pane": RUNNING_PANE, "key": "Enter"}
+            self.entered[username] = self.entered.get(username, 0) + 1
+            return {"queued": True}
+
+    def capture(self, username):
+        with self.lock:
+            count = self.captures.get(username, 0) + 1
+            self.captures[username] = count
+            if username == "reconnect" and count == 5:
+                raise EOFError("simulated disconnection")
+            return f"SSH running pane output\nLive tick {count}\nEnter receipts {self.entered.get(username, 0)}"
+
+
+def discovery_reply(query, username, audit, terminal):
+    method, params = query["method"], query["params"]
+    operation = query.get("idempotency_key")
+    if method in {"job.query", "pane.sendText", "pane.sendKey"}:
+        expected = {"id", "version", "method", "params"}
+        assert set(query) == (expected | ({"idempotency_key"} if operation else set()))
+        assert type(query["version"]) is int and query["version"] == 0
+        uuid.UUID(query["id"])
+        audit("request", method=method, pane=params.get("pane"), username=username)
+        if username not in INTERACTIVE:
+            assert method == "job.query"
+            return {"version": 0, "id": query["id"],
+                    "error": {"code": "METHOD_NOT_FOUND", "message": "legacy fixture"}}, 1
+        return {"version": 0, "id": query["id"], "result": terminal.request(method, params, username, operation)}, 0
+
     assert set(query) == {"id", "version", "method", "params"}
     assert type(query["version"]) is int and query["version"] == 0
     uuid.UUID(query["id"])
-    method, params = query["method"], query["params"]
     if method == "session.list":
         assert params == {}
         session = None
@@ -114,12 +169,14 @@ def discovery_reply(query, username, audit):
             return reply, 1
         ended = pane == ENDED_PANE
         text = "SSH saved pane output" if ended else "SSH running pane output"
+        if pane == RUNNING_PANE and username in INTERACTIVE:
+            text = terminal.capture(username)
         format = params.get("format", "plain")
         if format == "ansi":
             text = "\033[32m" + text + "\033[0m"
         reply["result"] = {
             "pane": SHELL_PANE if username == "wrong-pane" else pane,
-            "ended": ended, "text": text, "lines": 1, "buffer": "active", "format": format,
+            "ended": ended, "text": text, "lines": len(text.splitlines()), "buffer": "active", "format": format,
         }
         return reply, 0
     else:
@@ -138,7 +195,7 @@ def discovery_reply(query, username, audit):
     return reply, 0
 
 
-def serve(client, host_key, password, authorized_key, audit):
+def serve(client, host_key, password, authorized_key, audit, terminal):
     transport = paramiko.Transport(client)
     try:
         transport.add_server_key(host_key)
@@ -151,7 +208,7 @@ def serve(client, host_key, password, authorized_key, audit):
         with channel.makefile("rb") as incoming:
             body = incoming.read(LIMIT + 1)
         assert len(body) <= LIMIT
-        reply, status = discovery_reply(json.loads(body), fixture.username, audit)
+        reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal)
         channel.sendall(json.dumps(reply).encode() + b"\n")
         channel.send_exit_status(status)
         channel.close()
@@ -187,6 +244,7 @@ def main():
     password = secrets.token_hex(12)
     fingerprint = base64.b64encode(hashlib.sha256(host_key.asbytes()).digest()).decode().rstrip("=")
     log_lock = threading.Lock()
+    terminal = Terminal()
 
     def audit(event, **details):
         with log_lock, (args.state / "audit.jsonl").open("a") as handle:
@@ -207,7 +265,7 @@ def main():
         while True:
             client, _ = listener.accept()
             threading.Thread(
-                target=serve, args=(client, host_key, password, authorized_key, audit), daemon=True
+                target=serve, args=(client, host_key, password, authorized_key, audit, terminal), daemon=True
             ).start()
 
 
