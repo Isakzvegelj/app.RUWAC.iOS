@@ -126,9 +126,10 @@ struct TerminalOutput {
             let scalar = scalars[cursor]
             scalars.formIndex(after: &cursor)
             if let parameters = Self.consumeEscape(scalar, in: scalars, cursor: &cursor) {
-                guard format == .ansi, !parameters.isEmpty else { continue }
+                guard !parameters.isEmpty else { continue }
                 var nextStyle = style
                 nextStyle.apply(parameters)
+                if format != .ansi { nextStyle = Style(hidden: nextStyle.hidden) }
                 if nextStyle != style {
                     if !text.isEmpty { runs.append(Run(text: String(text), style: style)) }
                     text.removeAll(keepingCapacity: true)

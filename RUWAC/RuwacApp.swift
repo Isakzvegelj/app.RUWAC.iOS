@@ -143,6 +143,7 @@ struct SnapshotPresentation: View {
             SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest)
         }
         .onDisappear { reader.stop() }
+        .onChange(of: snapshot.pane) { _, _ in reader.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { reader.stop() }
         }
