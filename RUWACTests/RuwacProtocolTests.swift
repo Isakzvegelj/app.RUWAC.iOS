@@ -3,6 +3,35 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
+    @Test func dashboardPagesAcrossSessionsAndRejectsChangedMembership() async throws {
+        for changed in [false, true] {
+            let client = RuwacClient(transport: ReplyStub { query in
+                #expect(query["method"] as? String == "job.list")
+                let params = try #require(query["params"] as? [String: Int])
+                let offset = try #require(params["offset"])
+                #expect(params == ["offset": offset, "limit": 32])
+                let suffix = String(repeating: offset == 0 ? "1" : "2", count: 32)
+                let membership = offset == 1 && changed ? "changed" : "original"
+                let next = offset == 0 ? "1" : "null"
+                return #"""
+                {"version":0,"id":"REQUEST","result":{"jobs":[{"pane":"pane_\#(suffix)",
+                 "window":"window_\#(suffix)","session":"session_\#(suffix)","window_name":"Build",
+                 "session_name":"Station \#(offset)","pane_ended":false,"foreground":{"pid":42,"command":"codex"}}],
+                 "total":2,"offset":\#(offset),"next_offset":\#(next),"membership":"\#(membership)"}}
+                """#
+            })
+            if changed {
+                await #expect(throws: DashboardError.inventoryChanged) { try await client.dashboardJobs() }
+            } else {
+                let jobs = try await client.dashboardJobs()
+                #expect(jobs.count == 2)
+                #expect(jobs.map(\.provider) == ["Codex", "Codex"])
+                #expect(jobs.filter { $0.matches("station 1") }.map(\.sessionName) == ["Station 1"])
+                #expect(Set(jobs.map(\.session)).count == 2)
+            }
+        }
+    }
+
     @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
         let utf8 = Data("界".utf8)
         let frame = try ProtocolFrame.encode(utf8)

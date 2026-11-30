@@ -2,6 +2,26 @@ import XCTest
 
 final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
+    func testAgentDashboardOpensTheSelectedLivePane() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fixture")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let dashboard = app.buttons["Agents and Panes"]
+        XCTAssertTrue(dashboard.waitForExistence(timeout: 12))
+        dashboard.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        XCTAssertTrue(pane.label.contains("Codex"))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+        XCTAssertEqual(output.label, "SSH running pane output")
+    }
+
+    @MainActor
     func testFirstUseVerifiesThenShowsReadOnlyPaneOutput() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "fixture")

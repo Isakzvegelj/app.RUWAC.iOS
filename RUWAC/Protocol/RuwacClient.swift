@@ -76,6 +76,30 @@ struct RuwacClient: Sendable {
         }
     }
 
+    func dashboardJobs() async throws -> [DashboardJob] {
+        var rows: [DashboardJob] = []
+        var membership: String?
+        var total: Int?
+        while rows.count < DashboardPage.capacity {
+            let page: DashboardPage = try await request(.jobs, .init(offset: rows.count, limit: DashboardPage.size))
+            guard page.offset == rows.count, (0...DashboardPage.capacity).contains(page.total),
+                  page.jobs.count <= DashboardPage.size, !page.membership.isEmpty,
+                  membership == nil || membership == page.membership, total == nil || total == page.total,
+                  page.jobs.allSatisfy(\.validRoute) else { throw DashboardError.inventoryChanged }
+            membership = page.membership
+            total = page.total
+            rows.append(contentsOf: page.jobs)
+            guard rows.count <= page.total, Set(rows.map(\.pane)).count == rows.count else {
+                throw DashboardError.inventoryChanged
+            }
+            if page.nextOffset == nil, rows.count == page.total { return rows }
+            guard !page.jobs.isEmpty, page.nextOffset == rows.count, rows.count < page.total else {
+                throw DashboardError.inventoryChanged
+            }
+        }
+        throw DashboardError.inventoryChanged
+    }
+
     func snapshot(
         of pane: RuwacPane, format: CaptureFormat = .plain
     ) async throws -> PaneSnapshot {
@@ -188,6 +212,7 @@ struct RuwacRequest: Codable {
         case windows = "window.list"
         case panes = "pane.list"
         case capture = "pane.capture"
+        case jobs = "job.list"
         case job = "job.query"
         case sendText = "pane.sendText"
         case sendKey = "pane.sendKey"
@@ -201,6 +226,8 @@ struct RuwacRequest: Codable {
         var format: CaptureFormat? = nil
         var text: String? = nil
         var key: String? = nil
+        var offset: Int? = nil
+        var limit: Int? = nil
     }
 
     let version: Int

@@ -152,6 +152,15 @@ def discovery_reply(query, username, audit, terminal):
     assert set(query) == {"id", "version", "method", "params"}
     assert type(query["version"]) is int and query["version"] == 0
     uuid.UUID(query["id"])
+    if method == "job.list":
+        assert params == {"offset": 0, "limit": 32}
+        audit("request", method=method, username=username)
+        rows = [{"pane": pane, "window": BUILD_WINDOW, "window_name": "SSH build window",
+                 "session": SESSION_ID, "session_name": "SSH fixture session", "pane_ended": ended,
+                 "foreground": {"command": "codex", "pid": 901} if not ended else None}
+                for pane, ended in [(RUNNING_PANE, False), (ENDED_PANE, True)]]
+        return {"version": 0, "id": query["id"], "result": {"jobs": rows, "offset": 0, "total": 2,
+                "next_offset": None, "membership": "stable"}}, 0
     if method == "session.list":
         assert params == {}
         session = None

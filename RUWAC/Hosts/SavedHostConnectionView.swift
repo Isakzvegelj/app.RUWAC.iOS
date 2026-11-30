@@ -49,6 +49,11 @@ struct SavedHostConnectionView: View {
                     if sessions.isEmpty {
                         Text("No Sessions").foregroundStyle(.secondary)
                     } else {
+                        NavigationLink {
+                            AgentDashboard(host: host)
+                        } label: {
+                            Label("Agents and Panes", systemImage: "rectangle.grid.2x2")
+                        }
                         ForEach(sessions) { session in
                             NavigationLink(value: session) {
                                 Label { Text(verbatim: session.name) } icon: { Image(systemName: "terminal") }
