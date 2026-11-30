@@ -129,10 +129,11 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertTrue(TerminalInput.isBracketed(combining))
         XCTAssertNil(TerminalInput.bracketed("bad\u{1B}[201~"))
         XCTAssertNil(TerminalInput.bracketed(String(repeating: "é", count: 16_385)))
-        for (username, expected, pastes) in [
-            ("changed-target", TerminalInputError.targetChanged, 0),
-            ("changed-after-paste", .pasteQueuedWithoutEnter, 1),
-            ("lost-paste", .deliveryUncertain, 1),
+        for (username, expected, pastes, enters) in [
+            ("changed-target", TerminalInputError.targetChanged, 0, 0),
+            ("changed-after-paste", .pasteQueuedWithoutEnter, 1, 0),
+            ("lost-paste", .deliveryUncertain, 1, 0),
+            ("lost-enter", .deliveryUncertain, 1, 1),
         ] {
             let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),
                 credential: .password(fixture.password), allowsTerminalInput: true))
@@ -144,7 +145,7 @@ final class SavedSSHTransportTests: XCTestCase {
                 XCTAssertEqual(error, expected)
             }
             let snapshot = try await client.snapshot(of: pane)
-            XCTAssertTrue(snapshot.text.contains("Paste receipts \(pastes)\nEnter receipts 0"))
+            XCTAssertTrue(snapshot.text.contains("Paste receipts \(pastes)\nEnter receipts \(enters)"))
         }
         let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "interactive"),
             credential: .password(fixture.password), allowsTerminalInput: true))

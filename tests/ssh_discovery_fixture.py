@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "changed-after-paste", "changed-target", "lost-paste", "reconnect"}
+INTERACTIVE = {"interactive", "changed-after-paste", "lost-enter", "changed-target", "lost-paste", "reconnect"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -127,6 +127,8 @@ class Terminal:
             assert set(params) == {"pane", "key"} and params["key"] in {"Enter", "Tab", "Escape", "Up", "Down"}
             if params["key"] == "Enter":
                 self.entered[username] = self.entered.get(username, 0) + 1
+                if username == "lost-enter":
+                    raise EOFError("simulated lost reply after accepting Enter")
             return {"queued": True}
 
     def capture(self, username):
