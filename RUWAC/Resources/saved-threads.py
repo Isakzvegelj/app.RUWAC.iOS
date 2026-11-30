@@ -173,10 +173,21 @@ def claude_metadata(path, index, remaining):
                 lines = lines[:-1]
             tail_size = min(max(0, size - len(head)), remaining[0], 65_536)
             if tail_size:
-                stream.seek(size - tail_size)
+                start = size - tail_size
+                # A line beginning exactly at the tail boundary is a complete metadata record.
+                if start == len(head):
+                    at_boundary = head.endswith(b"\n")
+                else:
+                    # Include the preceding byte within the original scan budget.
+                    start += 1
+                    tail_size -= 1
+                    stream.seek(start - 1)
+                    at_boundary = stream.read(1) == b"\n"
+                    remaining[0] -= 1
                 tail = stream.read(tail_size)
                 remaining[0] -= len(tail)
-                lines.extend(tail.splitlines()[1:])
+                tail_lines = tail.splitlines()
+                lines.extend(tail_lines if at_boundary else tail_lines[1:])
         for entry in objects(lines):
             if entry.get("sessionId") not in (None, path.stem):
                 continue
