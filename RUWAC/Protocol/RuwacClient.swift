@@ -134,8 +134,6 @@ struct RuwacClient: Sendable {
             case .text(let draft):
                 guard let paste = TerminalInput.bracketed(draft) else { throw TerminalInputError.invalidDraft }
                 try await queueText(paste, pane: pane, operation: operation + "-paste")
-                try await verify(target, session: session, pane: pane)
-                try await queueKey(.enter, pane: pane, operation: operation + "-enter")
             case .key(let key):
                 try await queueKey(key, pane: pane, operation: operation + "-key")
             }

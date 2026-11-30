@@ -83,10 +83,15 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
         send.tap()
-        let confirmation = app.buttons["Paste and Send Enter"]
+        let confirmation = app.buttons["Paste Text"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
         XCTAssertTrue(output.label.contains("Enter receipts 0"))
         confirmation.tap()
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "hello"), object: input)
+        XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 12), .completed)
+        XCTAssertTrue(output.label.contains("Enter receipts 0"))
+        app.buttons["Enter"].tap()
+        app.buttons["Send Enter"].tap()
         XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
     }
 
