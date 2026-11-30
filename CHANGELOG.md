@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Codex and Claude saved-thread search and explicit resume to a separate terminal over pinned SSH.
+
 - Added confirmed terminal text and Enter, foreground auto-refresh, and reconnect with the draft preserved for saved hosts.
 
 ## v0.2.14i2 - 2026-11-30 - ios

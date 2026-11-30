@@ -96,6 +96,57 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSavedThreadSearchAndResumeKeepTheOriginalTerminalDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "threads-ui")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        draft.tap()
+        draft.typeText("keep this")
+
+        app.buttons["Threads"].tap()
+        let codex = app.buttons["saved-thread-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 12))
+        let query = app.textFields["Find thread or folder"]
+        query.tap()
+        query.typeText("Codex fixture")
+        app.buttons["Search"].tap()
+        XCTAssertTrue(codex.waitForExistence(timeout: 12))
+        codex.tap()
+        let confirm = app.alerts.buttons["Resume Thread"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Resumed fixture output"))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "keep this")
+
+        app.buttons["Threads"].tap()
+        app.buttons["Claude"].tap()
+        let claude = app.buttons["saved-thread-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]
+        XCTAssertTrue(claude.waitForExistence(timeout: 12))
+        claude.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        XCTAssertTrue(waitForLabel(output, containing: "Resumed fixture output"))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "keep this")
+    }
+
+    @MainActor
     func testChangedHostKeyBlocksBeforeAuthentication() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(

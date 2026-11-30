@@ -163,6 +163,54 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertEqual(transport.command, #"exec '/fixture/ruwac' --socket '/tmp/one'\''s socket' request"#)
     }
 
+    func testCodexAndClaudeThreadMetadataAndExactResumeAgainstLoopbackSSH() async throws {
+        let fixture = try Fixture.read()
+        let transport = SavedSSHTransport(host: fixture.host(username: "threads"), credential: .password(fixture.password))
+        let threads = SavedThreadClient(transport: transport)
+        let first = try await threads.search(provider: .codex, query: "Page fixture", offset: 0, includeInternal: false)
+        XCTAssertEqual(first.threads.count, 100)
+        let next = try XCTUnwrap(first.nextOffset)
+        let second = try await threads.search(provider: .codex, query: "Page fixture", offset: next, includeInternal: false)
+        XCTAssertEqual(second.threads.count, 1)
+        XCTAssertNil(second.nextOffset)
+        let hidden = try await threads.search(provider: .codex, query: "Internal fixture", offset: 0, includeInternal: false)
+        XCTAssertTrue(hidden.threads.isEmpty)
+        let reviews = try await threads.search(provider: .codex, query: "Internal fixture", offset: 0, includeInternal: true)
+        let review = try XCTUnwrap(reviews.threads.first)
+        XCTAssertTrue(review.internalReview)
+        XCTAssertFalse(review.canResume)
+        let direct = try await transport.exchangeThreads(.init(action: .resume, provider: .codex,
+            threadID: review.id, folder: review.folder, executable: "/fixture/ruwac", socket: "/fixture/socket path"))
+        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: direct) as? [String: Any])
+        XCTAssertEqual((envelope["error"] as? [String: String])?["code"], "INTERNAL")
+
+        let duplicates = try await threads.search(provider: .claude, query: "duplicate", offset: 0, includeInternal: false)
+        XCTAssertEqual(duplicates.threads.count, 1)
+        XCTAssertFalse(try XCTUnwrap(duplicates.threads.first).canResume)
+        let nested = try await threads.search(provider: .claude, query: "Nested fixture", offset: 0, includeInternal: false)
+        XCTAssertTrue(nested.threads.isEmpty)
+
+        for provider in ThreadProvider.allCases {
+            let page = try await threads.search(provider: provider, query: "\(provider.name) fixture", offset: 0, includeInternal: false)
+            let thread = try XCTUnwrap(page.threads.first)
+            XCTAssertTrue(thread.canResume)
+            XCTAssertTrue(thread.folder.hasSuffix("Project O'Neil & team"))
+            XCTAssertEqual(thread.archived, provider == .codex)
+            let created = try await threads.resume(thread, provider: provider)
+            XCTAssertTrue(created.created)
+            let reuse = try await threads.resume(thread, provider: provider)
+            XCTAssertFalse(reuse.created)
+            XCTAssertEqual(reuse.sessionID, created.sessionID)
+            XCTAssertEqual(reuse.paneID, created.paneID)
+            let client = RuwacClient(transport: transport)
+            let sessions = try await client.sessions()
+            XCTAssertTrue(sessions.contains { $0.id == "session_" + String(repeating: "e", count: 32) })
+            let session = try XCTUnwrap(sessions.first { $0.id == reuse.sessionID })
+            let windows = try await client.inventory(in: session)
+            XCTAssertEqual(windows.flatMap(\.panes).first?.id, created.paneID)
+        }
+    }
+
     private struct Fixture: Decodable {
         let port: Int
         let fingerprint: String

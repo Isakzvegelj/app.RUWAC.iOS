@@ -1,0 +1,259 @@
+import SwiftUI
+
+struct SavedThreadsView: View {
+    let host: SavedHost
+    var initialCredential: SSHCredential? = nil
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var credential: SSHCredential?
+    @State private var provider = ThreadProvider.codex
+    @State private var query = ""
+    @State private var showInternal = false
+    @State private var rows: [SavedThread] = []
+    @State private var nextOffset: Int?
+    @State private var warning: String?
+    @State private var searched = false
+    @State private var didStart = false
+    @State private var enteringPassword = false
+    @State private var lookup: Lookup?
+    @State private var pending: Resume?
+    @State private var selected: SavedThread?
+    @State private var confirmResume = false
+    @State private var destination: Destination?
+    @State private var failure: String?
+    @State private var resumeUncertain = false
+
+    private struct Lookup: Identifiable {
+        let id = UUID()
+        let provider: ThreadProvider
+        let query: String
+        let offset: Int
+        let showInternal: Bool
+    }
+
+    private struct Resume: Identifiable {
+        let id = UUID()
+        let provider: ThreadProvider
+        let thread: SavedThread
+    }
+
+    private struct Destination: Hashable {
+        let session: RuwacSession
+        let selection: TerminalSelection
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                searchControls
+                if lookup != nil {
+                    ProgressView("Searching \(provider.name) threads…")
+                }
+                if let failure {
+                    Text(failure).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("thread-error")
+                }
+                if resumeUncertain {
+                    Button("Close and Check Sessions", action: { dismiss() })
+                }
+                if pending != nil { ProgressView("Opening Thread…") }
+                if rows.isEmpty && searched && lookup == nil && failure == nil {
+                    ContentUnavailableView("No Matching Threads", systemImage: "magnifyingglass")
+                }
+                ForEach(rows, content: threadRow)
+                if let nextOffset {
+                    Button("More Threads") { search(offset: nextOffset) }
+                        .disabled(lookup != nil || pending != nil)
+                }
+                if let warning { Text(warning).font(.footnote).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Saved Threads")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { closeButton }
+            .navigationDestination(item: $destination) { target in
+                SavedPaneOutputView(host: host, session: target.session, terminal: target.selection,
+                                    initialCredential: credential, showsThreads: false)
+                    .toolbar { closeButton }
+            }
+        }
+        .interactiveDismissDisabled(pending != nil)
+        .task {
+            guard !didStart else { return }
+            didStart = true
+            if let initialCredential { authenticate(initialCredential) }
+            else { connect() }
+        }
+        .task(id: lookup?.id) {
+            guard let lookup, let credential else { return }
+            await load(lookup, using: credential)
+        }
+        .task(id: pending?.id) {
+            guard let pending, let credential else { return }
+            await resume(pending, using: credential)
+        }
+        .sheet(isPresented: $enteringPassword) {
+            SSHPasswordSheet(login: host.login, explanation: "Sign in to search saved threads on this account.",
+                             connect: { authenticate(.password($0)) })
+        }
+        .alert("Resume this \(provider.name) thread?", isPresented: $confirmResume, presenting: selected) { thread in
+            Button("Resume Thread") {
+                guard pending == nil, !resumeUncertain, rows.contains(thread), thread.canResume else { return }
+                lookup = nil
+                pending = Resume(provider: provider, thread: thread)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { thread in
+            Text("\(thread.displayTitle)\n\(thread.folder)\n\nRUWAC opens or reuses a separate terminal on \(host.name).")
+        }
+    }
+
+    private var closeButton: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Close") { dismiss() }.disabled(pending != nil)
+        }
+    }
+
+    private var searchControls: some View {
+        Section {
+            Picker("Thread provider", selection: $provider) {
+                ForEach(ThreadProvider.allCases) { provider in Text(provider.name).tag(provider) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: provider) { _, _ in
+                query = ""
+                search()
+            }
+            TextField("Find thread or folder", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { search() }
+                .onChange(of: query) { _, _ in
+                    guard lookup?.query != query else { return }
+                    lookup = nil
+                    rows = []
+                    nextOffset = nil
+                    warning = nil
+                    searched = false
+                }
+            if provider == .codex {
+                Toggle("Show internal safety reviews", isOn: $showInternal)
+                    .onChange(of: showInternal) { _, _ in search() }
+            }
+            Button(credential == nil ? "Sign In" : "Search") {
+                if credential == nil { connect() } else { search() }
+            }
+        } header: {
+            Text(verbatim: host.name)
+        }
+        .disabled(pending != nil)
+    }
+
+    private func threadRow(_ thread: SavedThread) -> some View {
+        Button {
+            selected = thread
+            confirmResume = true
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: thread.displayTitle).font(.headline)
+                Text(verbatim: thread.folder).font(.subheadline)
+                HStack {
+                    if thread.updated > 0 {
+                        Text(Date(timeIntervalSince1970: TimeInterval(thread.updated)), style: .date)
+                    }
+                    if thread.archived { Text("Archived") }
+                }
+                .font(.caption)
+                if thread.internalReview {
+                    Text("Internal safety review · Cannot resume").font(.caption)
+                } else if !thread.canResume {
+                    Text("Resume unavailable").font(.caption)
+                }
+            }
+            .foregroundStyle(.primary)
+        }
+        .accessibilityIdentifier("saved-thread-" + thread.id)
+        .disabled(!thread.canResume || pending != nil || resumeUncertain)
+    }
+
+    private func connect() {
+        guard !host.fingerprint.isEmpty else { failure = SavedSSHError.hostKeyUnavailable.localizedDescription; return }
+        if host.auth == .password {
+            enteringPassword = true
+        } else {
+            do { authenticate(.phoneKey(try PhoneSSHKey.load())) }
+            catch { failure = error.localizedDescription }
+        }
+    }
+
+    private func authenticate(_ credential: SSHCredential) {
+        self.credential = credential
+        search()
+    }
+
+    private func search(offset: Int = 0) {
+        guard pending == nil else { return }
+        lookup = nil
+        failure = nil
+        if offset == 0 {
+            rows = []
+            nextOffset = nil
+            warning = nil
+            searched = false
+        }
+        guard credential != nil else { return }
+        guard query.unicodeScalars.count <= 200 else {
+            failure = "Enter up to 200 characters to search."
+            return
+        }
+        lookup = Lookup(provider: provider, query: query, offset: offset, showInternal: provider == .codex && showInternal)
+    }
+
+    private func load(_ operation: Lookup, using credential: SSHCredential) async {
+        defer { if lookup?.id == operation.id { lookup = nil } }
+        let client = SavedThreadClient(transport: SavedSSHTransport(host: host, credential: credential))
+        do {
+            let page = try await client.search(provider: operation.provider, query: operation.query,
+                                               offset: operation.offset, includeInternal: operation.showInternal)
+            try Task.checkCancellation()
+            guard lookup?.id == operation.id else { return }
+            let existing = Set(rows.map(\.id))
+            rows += page.threads.filter { !existing.contains($0.id) }
+            nextOffset = page.nextOffset
+            warning = page.warning
+            searched = true
+        } catch {
+            if !Task.isCancelled, lookup?.id == operation.id {
+                if error as? SavedSSHError == .authentication { self.credential = nil }
+                failure = error.localizedDescription
+            }
+        }
+    }
+
+    private func resume(_ operation: Resume, using credential: SSHCredential) async {
+        defer { pending = nil }
+        failure = nil
+        let transport = SavedSSHTransport(host: host, credential: credential)
+        do {
+            let receipt = try await SavedThreadClient(transport: transport)
+                .resume(operation.thread, provider: operation.provider)
+            let client = RuwacClient(transport: transport)
+            guard let session = try await client.sessions().first(where: { $0.id == receipt.sessionID }) else {
+                throw SavedThreadError.terminalUnavailable
+            }
+            let inventory = try await client.inventory(in: session)
+            guard let pane = inventory.flatMap(\.panes).first(where: { $0.id == receipt.paneID }) else {
+                throw SavedThreadError.terminalUnavailable
+            }
+            try Task.checkCancellation()
+            destination = Destination(
+                session: session, selection: TerminalSelection(pane: pane, title: operation.thread.displayTitle)
+            )
+        } catch let refusal as ThreadRefusal where refusal.code != "UNCONFIRMED" {
+            failure = refusal.localizedDescription
+        } catch {
+            resumeUncertain = true
+            failure = "The thread may have opened. Check Sessions before trying again."
+        }
+    }
+}
