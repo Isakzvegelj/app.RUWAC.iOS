@@ -6,10 +6,14 @@ import Security
 @MainActor
 enum PhoneSSHKey {
     static func load() throws -> NIOSSHPrivateKey {
+        try load(account: "device-ed25519")
+    }
+
+    static func load(account: String) throws -> NIOSSHPrivateKey {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.pzb.ruwac.ios.ssh",
-            kSecAttrAccount as String: "device-ed25519",
+            kSecAttrAccount as String: account,
         ]
         if let data = try read(query) {
             return try NIOSSHPrivateKey(ed25519Key: .init(rawRepresentation: data))
