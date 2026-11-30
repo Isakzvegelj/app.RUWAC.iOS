@@ -2,6 +2,23 @@ import Testing
 @testable import RUWAC
 
 struct PaneDictationTests {
+    @MainActor @Test func reconnectPreservesEachForegroundCommandsUnacceptedTranscript() {
+        let drafts = PaneTranscripts()
+        let host = SavedHost(name: "Host", hostname: "node", username: "test")
+        func job(_ command: String) -> TerminalJob {
+            TerminalJob(session: "s", window: "w", pane: "p", pid: 40, started: 1,
+                        phase: "running", ended: false, foreground: .init(pid: 41, command: command))
+        }
+        let first = job("agent-é")
+        let second = job("agent-e\u{301}")
+        #expect(drafts.restoredTranscript(host: host, previous: nil, current: first, pending: "") == "")
+        #expect(drafts.restoredTranscript(host: host, previous: first, current: first, pending: "live") == nil)
+        #expect(drafts.restoredTranscript(host: host, previous: first, current: second, pending: "first") == "")
+        #expect(drafts.restoredTranscript(host: host, previous: second, current: first, pending: "second") == "first")
+        #expect(drafts.restoredTranscript(host: host, previous: first, current: second, pending: "") == "second")
+        #expect(drafts.transcript(host: host, job: first).isEmpty)
+    }
+
     @MainActor @Test func restoringTranscriptRequiresTheSameBookmarkRouteAndPaneProcess() {
         let drafts = PaneTranscripts()
         let host = SavedHost(name: "Host", hostname: "node", username: "test", socket: "/tmp/é")

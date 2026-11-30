@@ -52,6 +52,16 @@ final class PaneTranscripts {
         values[key] = transcript.isEmpty ? nil : transcript
     }
 
+    /// A nil result keeps the live recognizer and its transcript on the same target.
+    func restoredTranscript(host: SavedHost, previous: TerminalJob?, current: TerminalJob,
+                            pending: String) -> String? {
+        if let previous {
+            guard Key(host: host, job: previous) != Key(host: host, job: current) else { return nil }
+            save(pending, host: host, job: previous)
+        }
+        return transcript(host: host, job: current)
+    }
+
     func transcript(host: SavedHost, job: TerminalJob) -> String {
         guard let key = Key(host: host, job: job) else { return "" }
         return values[key] ?? ""

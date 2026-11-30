@@ -224,6 +224,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func connect(_ credential: SSHCredential) {
+        dictation.suspend()
         failure = nil
         job = nil
         checkedOutputAvailable = false
@@ -232,6 +233,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func disconnect(_ error: any Error) {
+        dictation.suspend()
         failure = error.localizedDescription
         credential = nil
         job = nil
@@ -247,6 +249,7 @@ struct SavedPaneOutputView: View {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
+                dictation.suspend()
                 snapshot = first
                 job = nil
                 return
@@ -258,8 +261,10 @@ struct SavedPaneOutputView: View {
                     try Task.checkCancellation()
                     if let identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
-                        if identity == nil {
-                            dictation = PaneDictation(transcript: paneTranscripts.transcript(host: host, job: current))
+                        if let restored = paneTranscripts.restoredTranscript(host: host, previous: identity,
+                                                                             current: current, pending: dictation.transcript) {
+                            dictation.cancel()
+                            dictation = PaneDictation(transcript: restored)
                         }
                         identity = current
                         job = current
@@ -280,6 +285,7 @@ struct SavedPaneOutputView: View {
                     snapshot = next
                 }
                 if next.ended {
+                    dictation.suspend()
                     job = nil
                     return
                 }
