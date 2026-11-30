@@ -1,28 +1,32 @@
 import SwiftUI
 
-struct AddHostView: View {
+struct HostEditorView: View {
+    let original: SavedHost?
     let save: (SavedHost) throws -> Void
+
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var hostname = ""
-    @State private var port = String(SavedHost.defaultPort)
-    @State private var username = ""
-    @State private var group = ""
-    @State private var executable = SavedHost.defaultExecutable
-    @State private var socket = ""
-    @State private var auth = HostAuthentication.phoneKey
+    @State private var draft: SavedHost
+    @State private var port: String
     @State private var saveError: String?
+
+    init(original: SavedHost? = nil, save: @escaping (SavedHost) throws -> Void) {
+        self.original = original
+        self.save = save
+        let initial = original ?? SavedHost(name: "", hostname: "", username: "", auth: .phoneKey)
+        _draft = State(initialValue: initial)
+        _port = State(initialValue: String(initial.port))
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Host") {
-                    TextField("Host name", text: $name)
+                    TextField("Host name", text: $draft.name)
                         .accessibilityIdentifier("host-name")
-                    TextField("Group (optional)", text: $group)
+                    TextField("Group (optional)", text: $draft.group)
                 }
                 Section("SSH") {
-                    TextField("Hostname or IP address", text: $hostname)
+                    TextField("Hostname or IP address", text: $draft.hostname)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("host-address")
@@ -31,10 +35,10 @@ struct AddHostView: View {
                             .keyboardType(.numbersAndPunctuation)
                             .multilineTextAlignment(.trailing)
                     }
-                    TextField("SSH username", text: $username)
+                    TextField("SSH username", text: $draft.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Picker("Authentication", selection: $auth) {
+                    Picker("Authentication", selection: $draft.auth) {
                         ForEach(HostAuthentication.allCases, id: \.self) { option in
                             Text(option.title).tag(option)
                         }
@@ -42,15 +46,15 @@ struct AddHostView: View {
                 }
                 Section("RUWAC") {
                     LabeledContent("Executable") {
-                        TextField("Executable", text: $executable)
+                        TextField("Executable", text: $draft.executable)
                             .multilineTextAlignment(.trailing)
                     }
-                    TextField("Socket (optional)", text: $socket)
+                    TextField("Socket (optional)", text: $draft.socket)
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             }
-            .navigationTitle("Add Host")
+            .navigationTitle(original == nil ? "Add Host" : "Edit Host")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -72,10 +76,14 @@ struct AddHostView: View {
 
     private func saveHost() {
         func trimmed(_ field: String) -> String { field.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let host = SavedHost(
-            name: trimmed(name), hostname: trimmed(hostname), port: Int(port) ?? 0, username: trimmed(username),
-            group: trimmed(group), executable: trimmed(executable), socket: trimmed(socket), auth: auth
-        )
+        var host = draft
+        host.name = trimmed(draft.name)
+        host.hostname = trimmed(draft.hostname)
+        host.port = Int(port) ?? 0
+        host.username = trimmed(draft.username)
+        host.group = trimmed(draft.group)
+        host.executable = trimmed(draft.executable)
+        host.socket = trimmed(draft.socket)
         do {
             try save(host)
             dismiss()
