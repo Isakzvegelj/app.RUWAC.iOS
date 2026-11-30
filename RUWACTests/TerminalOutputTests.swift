@@ -2,6 +2,14 @@ import Testing
 @testable import RUWAC
 
 struct TerminalOutputTests {
+    @Test func readAloudUsesOnlyRecentVisibleSnapshotText() {
+        let output = TerminalOutput(" A\u{1b}[8msecret\u{1b}[28mB\u{1b}]0;title\u{7}\n", format: .ansi)
+        #expect(output.speechExcerpt == "AB")
+        let recent = String(repeating: "界", count: 3999) + "👩‍💻"
+        #expect(TerminalOutput("old" + recent + "\n", format: .ansi).speechExcerpt == recent)
+        #expect(TerminalOutput(" \n", format: .plain).speechExcerpt.isEmpty)
+    }
+
     @Test func rendersNamedIndexedAndRGBColorsAndResets() {
         let output = TerminalOutput(
             "\u{1b}[0;1;92mPass\u{1b}[0;38;5;39;48;2;1;2;3m ž 界 é\u{1b}[m\n👩‍💻",

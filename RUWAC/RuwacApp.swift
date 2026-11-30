@@ -122,6 +122,8 @@ struct SnapshotPresentation: View {
     var statusOverride: LocalizedStringKey? = nil
     var canFollow = false
 
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var reader = PaneReadAloud()
     @State private var fullscreen = false
     @State private var following = true
 
@@ -140,6 +142,10 @@ struct SnapshotPresentation: View {
             Divider()
             SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest)
         }
+        .onDisappear { reader.stop() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { reader.stop() }
+        }
         .accessibilityHidden(fullscreen)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -150,7 +156,7 @@ struct SnapshotPresentation: View {
                     Label("Fullscreen terminal", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 Menu {
-                    terminalOptions
+                    terminalOptions(output)
                 } label: {
                     Label("Terminal options", systemImage: "ellipsis.circle")
                 }
@@ -167,7 +173,7 @@ struct SnapshotPresentation: View {
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
-                                terminalOptions
+                                terminalOptions(output)
                             } label: {
                                 Label("Terminal options", systemImage: "ellipsis.circle")
                             }
@@ -180,7 +186,14 @@ struct SnapshotPresentation: View {
 
     private var followsLatest: Bool { canFollow && following && !snapshot.ended }
 
-    @ViewBuilder private var terminalOptions: some View {
+    @ViewBuilder private func terminalOptions(_ output: TerminalOutput) -> some View {
+        if reader.isReading {
+            Button("Stop reading", systemImage: "stop.fill") { reader.stop() }
+        } else {
+            let excerpt = output.speechExcerpt
+            Button("Read recent output", systemImage: "speaker.wave.2") { reader.read(excerpt) }
+                .disabled(excerpt.isEmpty)
+        }
         Button(colors ? "Turn terminal colors off" : "Turn terminal colors on") {
             colors.toggle()
         }

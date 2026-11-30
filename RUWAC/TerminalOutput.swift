@@ -99,6 +99,11 @@ struct TerminalOutput {
     let runs: [Run]
     let plainText: String
 
+    var speechExcerpt: String {
+        let visible = runs.lazy.filter { !$0.style.hidden }.map(\.text).joined()
+        return String(visible.trimmingCharacters(in: .whitespacesAndNewlines).suffix(4_000))
+    }
+
     init(_ raw: String, format: CaptureFormat?) {
         let scalars = raw.unicodeScalars
         var cursor = scalars.startIndex
