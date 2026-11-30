@@ -40,30 +40,6 @@ struct SavedSSHTransport: RuwacTransport {
     let credential: SSHCredential
     var allowsTerminalInput = false
     var allowsThreadPicker = false
-    var reviewedThread: AgentThread?
-
-    func threads(for provider: ThreadProvider) async throws -> [AgentThread] {
-        try host.validate(requireUsername: true)
-        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
-        try Task.checkCancellation()
-        let id = UUID().uuidString
-        let script = AgentThreadBridge.inventoryScript.replacingOccurrences(of: "'", with: "'\\''")
-        let command = "exec python3 -u -c '\(script)' '\(provider.rawValue)' '\(id)'"
-        let data = try await SSHOperation(host: host, credential: credential, input: Data(), command: command).run()
-        let reply = try JSONDecoder().decode(Reply<AgentThreadDirectory>.self, from: data)
-        guard reply.version == 0, reply.id == id else { throw WireError.invalidReply }
-        let directory: AgentThreadDirectory
-        do {
-            directory = try reply.outcome.get()
-        } catch let error as RPCError where error.code == "THREAD_INDEX_UNAVAILABLE" {
-            throw ThreadPickerError.unavailable
-        }
-        guard directory.provider == provider, directory.threads.count <= AgentThreadBridge.pageLimit,
-              Set(directory.threads.map(\.id)).count == directory.threads.count,
-              directory.threads.allSatisfy(\.isValid) else { throw WireError.invalidReply }
-        return directory.threads
-    }
-
 
     static func fingerprint(for host: SavedHost) async throws -> String {
         try host.validate(requireUsername: true)
@@ -98,11 +74,7 @@ struct SavedSSHTransport: RuwacTransport {
                 return false
             }
             return ThreadProvider.allCases.contains { provider in
-                let arguments = reviewedThread?.arguments(for: provider) ?? provider.arguments
-                guard reviewedThread?.isValid != false,
-                      let argv = request.params.argv, argv.count == arguments.count,
-                      zip(argv, arguments).allSatisfy({ $0.0.utf8.elementsEqual($0.1.utf8) }) else { return false }
-                return request.params == .init(session: session, name: provider.windowTitle, argv: arguments)
+                request.params == .init(session: session, name: provider.windowTitle, argv: provider.arguments)
             }
         }
         guard request.operation == nil else { return false }

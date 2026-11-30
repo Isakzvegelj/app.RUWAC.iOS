@@ -25,19 +25,6 @@ struct RuwacProtocolTests {
         }
     }
 
-    @Test func exactThreadResumeBindsFolderBytesDirectoryIdentityAndProviderArguments() {
-        let id = "031f9281-94d3-7450-94b8-a78362789041"
-        let thread = AgentThread(id: id, cwd: "/tmp/é", device: 12, inode: 34, updated: 100)
-        #expect(thread.isValid)
-        for changed in [AgentThread(id: id, cwd: "/tmp/e\u{301}", device: 12, inode: 34, updated: 100),
-                        AgentThread(id: id, cwd: thread.cwd, device: 12, inode: 35, updated: 100)] {
-            #expect(!thread.hasSameTarget(as: changed))
-        }
-        #expect(thread.arguments(for: .codex) == ["python3", "-I", "-c", AgentThreadBridge.launchScript,
-                                                 thread.cwd, "12", "34", "codex", "resume", id])
-        #expect(Array(thread.arguments(for: .claude).suffix(3)) == ["claude", "--resume", id])
-    }
-
     @Test func threadPickerStopsWhenReviewedSessionDisappears() async {
         let client = RuwacClient(transport: ReplyStub { query in
             #expect(query["method"] as? String == "session.list")

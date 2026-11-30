@@ -1,6 +1,6 @@
 import Foundation
 
-enum ThreadProvider: String, CaseIterable, Identifiable, Codable, Sendable {
+enum ThreadProvider: String, CaseIterable, Identifiable {
     case codex, claude
 
     var id: Self { self }
@@ -21,13 +21,11 @@ struct ThreadPickerResult: Decodable {
 }
 
 enum ThreadPickerError: LocalizedError, Equatable {
-    case sessionChanged, threadChanged, unavailable, uncertain
+    case sessionChanged, uncertain
 
     var errorDescription: String? {
         switch self {
         case .sessionChanged: "The reviewed session is unavailable. Refresh the session list."
-        case .threadChanged: "The saved thread or its folder changed. Reload the list and review it again."
-        case .unavailable: "The provider’s thread list is unavailable. You can still open its terminal picker."
         case .uncertain: "The host may have opened a picker. Check the session’s windows before trying again."
         }
     }
