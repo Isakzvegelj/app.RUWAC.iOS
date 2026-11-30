@@ -193,6 +193,30 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testConnectionAccessComparesTheCompleteSavedBookmark() throws {
+        let host = SavedHost(name: "Test", hostname: "node.example", username: "test")
+        let transport = SavedSSHTransport(host: host, credential: .password("fixture-only"))
+        let access = SavedHostAccess()
+        access.remember(transport)
+        XCTAssertTrue(access.current(for: host) === transport)
+
+        var other = host
+        other.username = "other"
+        XCTAssertNil(access.current(for: other))
+        other = host
+        other.socket = "/tmp/second.sock"
+        XCTAssertNil(access.current(for: other))
+        other = host
+        other.fingerprint = "SHA256:" + String(repeating: "A", count: 43)
+        XCTAssertNil(access.current(for: other))
+
+        access.forget(transport, after: SavedSSHError.remoteFailure)
+        XCTAssertTrue(access.current(for: host) === transport)
+        access.forget(transport, after: SavedSSHError.connection)
+        XCTAssertNil(access.current(for: host))
+    }
+
     func testCustomSocketIsShellQuoted() {
         let host = SavedHost(
             name: "Test", hostname: "node.example", username: "test",

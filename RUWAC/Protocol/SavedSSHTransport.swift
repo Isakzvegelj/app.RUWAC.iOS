@@ -30,6 +30,14 @@ enum SavedSSHError: LocalizedError, Equatable {
         case .invalidReply: "The SSH server returned an invalid or oversized RUWAC reply."
         }
     }
+    var requiresReconnect: Bool {
+        switch self {
+        case .connection, .authentication, .changedFingerprint, .hostKeyUnavailable, .timeout:
+            true
+        default:
+            false
+        }
+    }
 }
 
 enum SSHCredential: Sendable {
@@ -66,11 +74,23 @@ final class SavedSSHTransport: RuwacTransport {
         throw SavedSSHError.hostKeyUnavailable
     }
 
+    struct ReviewedInputChannel: RuwacTransport {
+        let session: SavedSSHTransport
+
+        func exchange(_ frame: Data) async throws -> Data {
+            try await session.exchange(frame, allowsTerminalInput: true)
+        }
+    }
+
     func exchange(_ frame: Data) async throws -> Data {
+        try await exchange(frame, allowsTerminalInput: allowsTerminalInput)
+    }
+
+    private func exchange(_ frame: Data, allowsTerminalInput: Bool) async throws -> Data {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
         let request = try JSONDecoder().decode(RuwacRequest.self, from: ProtocolFrame.decode(frame))
-        guard request.version == 0, permits(request) else {
+        guard request.version == 0, permits(request, allowsTerminalInput: allowsTerminalInput) else {
             throw SavedSSHError.remoteFailure
         }
         let input = try JSONEncoder().encode(request)
@@ -78,9 +98,9 @@ final class SavedSSHTransport: RuwacTransport {
         return try ProtocolFrame.encode(output)
     }
 
-    private func permits(_ request: RuwacRequest) -> Bool {
+    private func permits(_ request: RuwacRequest, allowsTerminalInput: Bool) -> Bool {
         if request.method == .sendText || request.method == .sendKey {
-            return permitsInput(request)
+            return allowsTerminalInput && permitsInput(request)
         }
         guard request.operation == nil else { return false }
         switch request.method {
@@ -108,7 +128,7 @@ final class SavedSSHTransport: RuwacTransport {
     }
 
     private func permitsInput(_ request: RuwacRequest) -> Bool {
-        guard allowsTerminalInput, let pane = request.params.pane,
+        guard let pane = request.params.pane,
               pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil,
               let operation = request.operation else { return false }
         guard let separator = operation.lastIndex(of: "-"),

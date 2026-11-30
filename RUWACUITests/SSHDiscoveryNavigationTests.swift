@@ -25,7 +25,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let session = app.staticTexts["SSH fixture session"]
         XCTAssertTrue(session.waitForExistence(timeout: 12))
         session.tap()
-        try signIn(app, password: fixture.password)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         XCTAssertTrue(app.staticTexts["SSH build window"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["SSH shell window"].exists)
         let ended = app.descendants(matching: .any)
@@ -37,7 +37,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
             .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
         XCTAssertTrue(running.exists)
         running.tap()
-        try signIn(app, password: fixture.password)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         let output = app.staticTexts["snapshot-output"]
         XCTAssertTrue(output.waitForExistence(timeout: 12))
         XCTAssertEqual(output.label, "SSH running pane output")
@@ -60,12 +60,12 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let session = app.staticTexts["SSH fixture session"]
         XCTAssertTrue(session.waitForExistence(timeout: 12))
         session.tap()
-        try signIn(app, password: fixture.password)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         let pane = app.descendants(matching: .any)
             .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 12))
         pane.tap()
-        try signIn(app, password: fixture.password)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         let input = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 12))
         input.tap()

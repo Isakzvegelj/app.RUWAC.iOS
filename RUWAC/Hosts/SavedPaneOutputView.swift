@@ -2,11 +2,12 @@ import SwiftUI
 
 struct SavedPaneOutputView: View {
     let host: SavedHost
+    let access: SavedHostAccess
     let session: RuwacSession
     let terminal: TerminalSelection
 
     @Environment(\.scenePhase) private var scenePhase
-    @State private var credential: SSHCredential?
+    @State private var transport: SavedSSHTransport?
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
@@ -36,11 +37,11 @@ struct SavedPaneOutputView: View {
     private struct PendingInput: Identifiable {
         let id = UUID()
         let proposal: ProposedInput
-        let credential: SSHCredential
+        let transport: SavedSSHTransport
     }
 
     private var inputEnabled: Bool {
-        credential != nil && job?.acceptsInput == true && failure == nil &&
+        transport != nil && job?.acceptsInput == true && failure == nil &&
         snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
     }
 
@@ -50,7 +51,7 @@ struct SavedPaneOutputView: View {
                 SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $colors,
                                      refresh: refresh, statusOverride: outputStatus, canFollow: true)
                     .safeAreaInset(edge: .bottom, spacing: 0) { controls }
-            } else if credential != nil {
+            } else if transport != nil {
                 ProgressView("Loading Pane Output…")
             } else {
                 ContentUnavailableView {
@@ -75,18 +76,26 @@ struct SavedPaneOutputView: View {
         .task {
             guard !didStart else { return }
             didStart = true
-            reconnect()
+            if let current = access.current(for: host) { connect(current) } else { reconnect() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                transport?.disconnect()
+                access.disconnect()
+                transport = nil
+                job = nil
+            }
         }
         .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
-            guard scenePhase == .active, let credential else { return }
-            await observe(using: credential)
+            guard scenePhase == .active, let transport else { return }
+            await observe(using: transport)
         }
         .task(id: pending?.id) {
             guard let pending else { return }
             await deliver(pending)
         }
         .sheet(isPresented: $passwordPrompt) {
-            SSHPasswordSheet(login: host.login) { connect(.password($0)) }
+            SSHPasswordSheet(login: host.login) { connect(.init(host: host, credential: .password($0))) }
         }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
@@ -104,7 +113,7 @@ struct SavedPaneOutputView: View {
     }
 
     private var outputStatus: LocalizedStringKey {
-        if credential == nil { return "Disconnected · Last output" }
+        if transport == nil { return "Disconnected · Last output" }
         if job?.acceptsInput == true { return live ? "Live output · Connected" : "Auto-refresh paused · Connected" }
         return "Live snapshot · Read-only"
     }
@@ -117,7 +126,7 @@ struct SavedPaneOutputView: View {
             if uncertain {
                 Text(TerminalInputError.deliveryUncertain.localizedDescription).font(.footnote)
                 Button("I checked the terminal") { uncertain = false }
-                    .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
+                    .disabled(!checkedOutputAvailable || transport == nil || job?.acceptsInput != true)
             }
             if snapshot?.ended == false {
                 Toggle("Auto-refresh output", isOn: $live)
@@ -160,31 +169,33 @@ struct SavedPaneOutputView: View {
         if host.auth == .password {
             passwordPrompt = true
         } else {
-            do { connect(.phoneKey(try PhoneSSHKey.load())) }
+            do { connect(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }
             catch { disconnect(error) }
         }
     }
 
-    private func connect(_ credential: SSHCredential) {
+    private func connect(_ connected: SavedSSHTransport) {
         failure = nil
         job = nil
         checkedOutputAvailable = false
-        self.credential = credential
+        access.remember(connected)
+        transport = connected
         revision += 1
     }
 
     private func disconnect(_ error: any Error) {
         failure = error.localizedDescription
-        credential = nil
+        if let transport, access.current(for: host) === transport { access.disconnect() }
+        transport = nil
         job = nil
     }
 
     private func refresh() {
-        if credential == nil { reconnect() } else { revision += 1 }
+        if transport == nil { reconnect() } else { revision += 1 }
     }
 
-    private func observe(using credential: SSHCredential) async {
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+    private func observe(using active: SavedSSHTransport) async {
+        let client = RuwacClient(transport: active)
         do {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
@@ -224,7 +235,7 @@ struct SavedPaneOutputView: View {
                 }
             }
         } catch {
-            if !Task.isCancelled { disconnect(error) }
+            if !Task.isCancelled, transport === active { disconnect(error) }
         }
     }
 
@@ -235,24 +246,24 @@ struct SavedPaneOutputView: View {
     }
 
     private func confirmSend() {
-        guard inputEnabled, let proposed, job == proposed.target, let credential else { return }
-        pending = PendingInput(proposal: proposed, credential: credential)
+        guard inputEnabled, let proposed, job == proposed.target, let transport else { return }
+        pending = PendingInput(proposal: proposed, transport: transport)
         self.proposed = nil
     }
 
     private func deliver(_ action: PendingInput) async {
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
+        let client = RuwacClient(transport: SavedSSHTransport.ReviewedInputChannel(session: action.transport))
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
             if case .text(let sent) = action.proposal.input, sent == draft { draft = "" }
-            if credential != nil { refresh() }
+            if transport != nil { refresh() }
         } catch TerminalInputError.deliveryUncertain {
             uncertain = true
             checkedOutputAvailable = false
-            if credential != nil { refresh() }
+            if transport != nil { refresh() }
         } catch {
-            disconnect(error)
+            if transport === action.transport { disconnect(error) }
         }
     }
 }
