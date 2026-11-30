@@ -10,6 +10,8 @@ struct SavedPaneOutputView: View {
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
+    @State private var selectedImage: PanePNG?
+    @State private var showingAttachment = false
     @State private var draft = ""
     @State private var colors = true
     @State private var live = true
@@ -88,6 +90,21 @@ struct SavedPaneOutputView: View {
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
         }
+        .sheet(isPresented: $showingAttachment) {
+            if let job, let credential {
+                NavigationStack {
+                    PaneImageComposer(host: host, session: session, pane: terminal.pane, paneTitle: terminal.title,
+                                      job: job, transport: SavedSSHTransport(host: host, credential: credential),
+                                      selected: $selectedImage) {
+                        uncertain = true
+                        checkedOutputAvailable = false
+                        refresh()
+                    }
+                }
+            } else {
+                ContentUnavailableView("Reconnect to Attach an Image", systemImage: "network.slash")
+            }
+        }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
             Button("Cancel", role: .cancel) { proposed = nil }
@@ -137,6 +154,9 @@ struct SavedPaneOutputView: View {
                             .disabled(!inputEnabled || TerminalInput.bracketed(draft) == nil)
                         Button("Enter") { propose(.key(.enter)) }
                             .buttonStyle(.bordered)
+                            .disabled(!inputEnabled)
+                        Button("Attach Image", systemImage: "photo.badge.plus") { showingAttachment = true }
+                            .labelStyle(.iconOnly)
                             .disabled(!inputEnabled)
                         Menu("Keys") {
                             ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in

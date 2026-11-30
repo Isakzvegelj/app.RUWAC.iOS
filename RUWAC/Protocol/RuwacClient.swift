@@ -126,6 +126,21 @@ struct RuwacClient: Sendable {
         return job
     }
 
+    func imageTarget(session: RuwacSession, pane: RuwacPane, reviewedJob: TerminalJob) async throws -> PaneImageTarget {
+        struct Schema: Decodable { let methods: [String] }
+        let schema: Schema = try await request(.schema)
+        guard schema.methods.contains("pane.attachImage"), schema.methods.contains("agent.probe") else {
+            throw PaneImageError.unsupported
+        }
+        let job = try await terminalJob(session: session, pane: pane)
+        guard job.acceptsInput, job == reviewedJob else { throw TerminalInputError.targetChanged }
+        let probe: PaneImageProbe = try await request(.probe, .init(pane: pane.id))
+        guard probe.pane == pane.id, probe.selected, probe.processDetected,
+              let provider = ImageProvider(rawValue: probe.adapter), let pid = probe.foregroundPID,
+              pid > 0, job.foreground?.pid == pid else { throw PaneImageError.agentUnavailable }
+        return PaneImageTarget(process: job, foregroundPID: pid, provider: provider)
+    }
+
     func submit(_ input: TerminalInput, to target: TerminalJob, session: RuwacSession, pane: RuwacPane) async throws {
         try await verify(target, session: session, pane: pane)
         let operation = UUID().uuidString
@@ -188,6 +203,8 @@ struct RuwacRequest: Codable {
         case windows = "window.list"
         case panes = "pane.list"
         case capture = "pane.capture"
+        case schema
+        case probe = "agent.probe"
         case job = "job.query"
         case sendText = "pane.sendText"
         case sendKey = "pane.sendKey"
@@ -240,7 +257,7 @@ enum WireError: LocalizedError, Equatable {
     }
 }
 
-private struct Reply<Value: Decodable>: Decodable {
+struct Reply<Value: Decodable>: Decodable {
     let version: Int
     let id: String
     let outcome: Result<Value, RPCError>

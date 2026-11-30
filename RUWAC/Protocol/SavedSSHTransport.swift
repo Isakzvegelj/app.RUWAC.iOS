@@ -69,7 +69,7 @@ struct SavedSSHTransport: RuwacTransport {
         }
         guard request.operation == nil else { return false }
         switch request.method {
-        case .sessions:
+        case .sessions, .schema:
             return request.params == .init()
         case .windows, .panes:
             guard let session = request.params.session,
@@ -82,7 +82,7 @@ struct SavedSSHTransport: RuwacTransport {
             return request.params == .init(
                 pane: pane, lines: RuwacRequest.snapshotLines, buffer: "active", format: request.params.format
             )
-        case .job:
+        case .job, .probe:
             guard let pane = request.params.pane, pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else {
                 return false
             }
@@ -112,9 +112,40 @@ struct SavedSSHTransport: RuwacTransport {
         return suffix == "-key" || (suffix == "-enter" && key == .enter)
     }
 
-    var command: String {
+    func attachReviewedImage(_ review: PaneImageReview, session: RuwacSession, pane: RuwacPane) async throws -> PaneImageReceipt {
+        guard host == review.host, !host.fingerprint.isEmpty else { throw TerminalInputError.targetChanged }
+        let client = RuwacClient(transport: self)
+        let fresh = try await client.imageTarget(session: session, pane: pane, reviewedJob: review.agent.process)
+        guard fresh == review.agent else { throw TerminalInputError.targetChanged }
+        try Task.checkCancellation()
+        let stage = SSHOperation(host: host, credential: credential, input: Data(),
+                                 command: "umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX")
+        let path = try await stage.run()
+        guard let directory = String(data: path, encoding: .utf8) else { throw PaneImageError.staging }
+        let upload = try PaneImageUpload(review: review, directory: directory)
+        let bytes = try upload.framed(with: review.image)
+        try Task.checkCancellation()
+        do {
+            let response = try await SSHOperation(host: host, credential: credential, input: bytes,
+                                                  command: command(for: .image), timeout: .seconds(90)).run()
+            let reply = try JSONDecoder().decode(Reply<PaneImageReceipt>.self, from: response)
+            guard reply.version == 0, reply.id == upload.id else { throw WireError.invalidReply }
+            let receipt = try reply.outcome.get()
+            try receipt.verify(upload: upload, provider: fresh.provider)
+            return receipt
+        } catch { throw PaneImageError.uncertain }
+    }
+
+    private enum Verb: String {
+        case request
+        case image = "image-receive"
+    }
+
+    var command: String { command(for: .request) }
+
+    private func command(for verb: Verb) -> String {
         func quote(_ argument: String) -> String { "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let arguments = host.socket.isEmpty ? " request" : " --socket \(quote(host.socket)) request"
+        let arguments = (host.socket.isEmpty ? "" : " --socket \(quote(host.socket))") + " " + verb.rawValue
         guard host.executable == SavedHost.defaultExecutable else {
             return "exec \(quote(host.executable))" + arguments
         }
@@ -130,6 +161,7 @@ private final class SSHOperation: @unchecked Sendable,
     private let host: SavedHost
     private let input: Data
     private let command: String
+    private let timeout: TimeAmount
     private let result: EventLoopPromise<Data>
     private var credential: SSHCredential?
     private var timer: Scheduled<Void>?
@@ -138,7 +170,8 @@ private final class SSHOperation: @unchecked Sendable,
     private var verifiedHostKey = false
     private var verificationError: SavedSSHError?
 
-    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String) {
+    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String, timeout: TimeAmount = .seconds(20)) {
+        self.timeout = timeout
         self.host = host
         self.credential = credential
         self.input = input
@@ -159,7 +192,7 @@ private final class SSHOperation: @unchecked Sendable,
 
     private func start() {
         guard !finished else { return }
-        timer = loop.scheduleTask(in: .seconds(20)) { self.finish(.failure(SavedSSHError.timeout)) }
+        timer = loop.scheduleTask(in: timeout) { self.finish(.failure(SavedSSHError.timeout)) }
         ClientBootstrap(group: loop)
             .connectTimeout(.seconds(10))
             .channelOption(ChannelOptions.autoRead, value: false)
