@@ -11,7 +11,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_FILES = ["Hosts/SavedHost.swift", "Protocol/TerminalInput.swift", "Protocol/RuwacClient.swift",
+APP_FILES = ["TerminalOutput.swift", "Hosts/SavedHost.swift", "Protocol/TerminalInput.swift", "Protocol/RuwacClient.swift",
              "Protocol/SavedThreads.swift", "Protocol/SavedSSHTransport.swift"]
 
 
