@@ -118,6 +118,31 @@ class IPATests(unittest.TestCase):
         self.make_ipa(extra=[f"{verify.APP}/Assets/file", f"{verify.APP}/Assets/"])
         self.assertEqual(verify.inspect_metadata(self.ipa, SOURCE, 26)["UIDeviceFamily"], [1, 2])
 
+    def test_device_build_version_is_checked_for_each_slice(self):
+        def inspect(second):
+            def apple_tool(*args):
+                if args == ("/usr/bin/lipo", "-archs", "RUWAC"):
+                    return b"arm64 arm64e", b""
+                self.assertEqual(args[:3], ("/usr/bin/xcrun", "vtool", "-arch"))
+                self.assertEqual(args[4:], ("-show-build", "RUWAC"))
+                output = first if args[3] == "arm64" else second
+                return output.encode(), b""
+            with patch.object(verify, "command", side_effect=apple_tool):
+                return verify.verify_device_executable(Path("RUWAC"), "17.0", "iphoneos26.5")
+
+        first = "Load command 9\n      cmd LC_BUILD_VERSION\n platform IOS\n    minos 17.0\n      sdk 26.5\n"
+        receipt = inspect(first.replace("17.0", "17").replace("26.5", "26.5.0"))
+        self.assertEqual(receipt["architecture_slices"], ["arm64", "arm64e"])
+        self.assertEqual(receipt["executable_build_versions"]["arm64e"], {"minos": "17", "sdk": "26.5.0"})
+        for output, label in ((first.replace("17.0", "18.0"), "minos"),
+                              (first.replace("26.5", "25.5"), "sdk"),
+                              (first.replace(" IOS", " IOSSIMULATOR"), "platform"),
+                              (first.replace("minos 17.0", "minos unknown"), "minos"),
+                              (first.replace("sdk 26.5", ""), "sdk"),
+                              (first + "   sdk 26.5\n", "sdk")):
+            with self.subTest(output=output), self.assertRaisesRegex(verify.Rejected, "arm64e.*" + label):
+                inspect(output)
+
     def test_signed_identity_requires_a_current_store_profile(self):
         team = "ABCD123456"
         entitlements = {

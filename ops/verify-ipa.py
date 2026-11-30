@@ -179,18 +179,38 @@ def verify_profile(profile, entitlements, leaf_certificate, expected_team, now):
     return ends_at.date().isoformat()
 
 
-def verify_apple_signing(ipa, expected_team):
+def verify_device_executable(executable, minimum_ios, sdk_name):
+    slices = sorted(set(command("/usr/bin/lipo", "-archs", str(executable))[0].decode().split()))
+    require("arm64" in slices and set(slices) <= {"arm64", "arm64e"}, "Unexpected device executable slices.")
+
+    def version(value):
+        parts = tuple(map(int, value.split(".")))
+        return parts + (0,) * (3 - len(parts))
+
+    builds = {}
+    for arch in slices:
+        output = command("/usr/bin/xcrun", "vtool", "-arch", arch, "-show-build", str(executable))[0].decode()
+        platforms = re.findall(r"(?m)^[ \t]*platform[ \t]+(\S+)[ \t]*$", output)
+        require(platforms == ["IOS"], f"The {arch} executable does not target the iOS device platform.")
+        details = {}
+        for field, expected in (("minos", minimum_ios), ("sdk", sdk_name.removeprefix("iphoneos"))):
+            values = re.findall(rf"(?m)^[ \t]*{field}[ \t]+(\S+)[ \t]*$", output)
+            require(len(values) == 1 and re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", values[0])
+                    and version(values[0]) == version(expected),
+                    f"The {arch} executable {field} disagrees with the app metadata.")
+            details[field] = values[0]
+        builds[arch] = details
+    return {"architecture_slices": slices, "executable_build_versions": builds}
+
+
+def verify_apple_signing(ipa, expected_team, minimum_ios, sdk_name):
     require(sys.platform == "darwin", "Signed IPA verification requires macOS and Xcode.")
     with tempfile.TemporaryDirectory(prefix=".verify-ipa-", dir=ipa.parent) as work:
         temporary = Path(work)
         command("/usr/bin/ditto", "-x", "-k", str(ipa), str(temporary))
         app = temporary / APP
         executable = app / "RUWAC"
-        slices = set(command("/usr/bin/lipo", "-archs", str(executable))[0].decode().split())
-        require("arm64" in slices and slices <= {"arm64", "arm64e"}, "Unexpected device executable slices.")
-        details, _ = command("/usr/bin/xcrun", "vtool", "-show-build", str(executable))
-        platforms = re.findall(rb"(?m)^\s*platform\s+(\S+)\s*$", details)
-        require(platforms and set(platforms) == {b"IOS"}, "The executable does not target the iOS device platform.")
+        builds = verify_device_executable(executable, minimum_ios, sdk_name)
         command("/usr/bin/codesign", "--verify", "--deep", "--strict", "--test-requirement", "anchor apple generic", str(app))
         _, signing = command("/usr/bin/codesign", "--display", "--verbose=4", str(app))
         require(re.search(rb"(?m)^Authority=(?:Apple Distribution|iPhone Distribution):", signing),
@@ -200,7 +220,7 @@ def verify_apple_signing(ipa, expected_team):
         entitlements = plistlib.loads(command("/usr/bin/codesign", "--display", "--entitlements", "-", "--xml", str(app))[0])
         profile = plistlib.loads(command("/usr/bin/security", "cms", "-D", "-i", str(app / "embedded.mobileprovision"))[0])
         expiration = verify_profile(profile, entitlements, Path(f"{cert}0").read_bytes(), expected_team, datetime.now(timezone.utc))
-        return {"architecture_slices": sorted(slices), "profile_expiration": expiration, "signature": "verified"}
+        return {**builds, "profile_expiration": expiration, "signature": "verified"}
 
 
 def sha256(path):
@@ -239,7 +259,8 @@ def main():
         require(ipa.is_file() and ipa.suffix.lower() == ".ipa", "Provide an exported .ipa file.")
         digest = sha256(ipa)
         metadata = inspect_metadata(ipa, source, args.minimum_sdk)
-        signing = {"signature": "not checked"} if args.metadata_only else verify_apple_signing(ipa, args.team_id)
+        signing = {"signature": "not checked"} if args.metadata_only else verify_apple_signing(
+            ipa, args.team_id, source["minimum_ios"], metadata["DTSDKName"])
         require(digest == sha256(ipa), "The IPA changed during verification.")
         print(json.dumps({
             "schema": 1, "ipa_sha256": digest, "ipa_bytes": ipa.stat().st_size,

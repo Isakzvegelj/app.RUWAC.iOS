@@ -27,7 +27,7 @@ python3 -B ops/verify-ipa.py "$IPA" --tag "$APPROVED_TAG" \
 ```
 
 Signed verification repeats the public Git tag check. It verifies the tag projection, IPA metadata and hash, device
-executable slices, Apple distribution signature, embedded profile,
+executable slices and their deployment targets and SDK versions, Apple distribution signature, embedded profile,
 application identifier, signer certificate and expiration. The receipt pairs
 the IPA with its declared tagged source and dependency lock. Keep the archive
 build log as the provenance for that pairing. `--metadata-only` supports
