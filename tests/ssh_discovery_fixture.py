@@ -107,13 +107,13 @@ class Fixture(paramiko.ServerInterface):
     def check_channel_exec_request(self, channel, command):
         if self.username == "output-events" and command != COMMAND:
             self.event_id = relay_request(command)
-            return self.finish_exec_check(self.event_id is not None)
+            if self.event_id is not None:
+                self.audit("exec", accepted=True, username=self.username)
+                self.command_ready.set()
+                return True
         thread_fixture = self.thread_fixtures.get(self.username)
         self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         accepted = command == COMMAND or self.is_thread_command
-        return self.finish_exec_check(accepted)
-
-    def finish_exec_check(self, accepted):
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             self.command_ready.set()
