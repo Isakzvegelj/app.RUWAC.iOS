@@ -127,19 +127,11 @@ struct SavedSSHTransport: RuwacTransport {
         guard !host.fingerprint.isEmpty, host.socket.hasPrefix("/") else { throw SavedSSHError.remoteFailure }
         let id = UUID().uuidString
         let command = "exec python3 -u -c \(shellQuote(OutputEventRelay.script)) \(shellQuote(host.socket)) \(shellQuote(id))"
-        let (stream, continuation) = AsyncThrowingStream<UInt64, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let operation = SSHOperation(host: host, credential: credential, input: Data(), command: command,
-                                     subscriptionID: id, onRevision: { continuation.yield($0) })
-        let task = Task {
-            do {
-                _ = try await operation.run()
-                continuation.finish()
-            } catch {
-                continuation.finish(throwing: error)
-            }
+        return OutputSubscription { observed in
+            let operation = SSHOperation(host: host, credential: credential, input: Data(), command: command,
+                                         subscriptionID: id, onRevision: observed)
+            _ = try await operation.run()
         }
-        continuation.onTermination = { _ in task.cancel() }
-        return OutputSubscription(revisions: stream, cancel: { task.cancel() })
     }
 
     private func shellQuote(_ argument: String) -> String {

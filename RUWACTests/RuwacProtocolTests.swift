@@ -3,6 +3,29 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
+    @Test(.timeLimit(.minutes(1)))
+    func silentSubscriptionStillRequestsOutputAndCancelsTheListener() async throws {
+        let (events, remote) = AsyncStream<UInt64>.makeStream()
+        let subscription = OutputSubscription(checkInterval: .milliseconds(20)) { observed in
+            for await revision in events { observed(revision) }
+        }
+        defer { subscription.cancel() }
+        var updates = subscription.refreshes.makeAsyncIterator()
+        #expect(try await updates.next() == .connectivityCheck)
+        remote.yield(7)
+        var receivedRevision = false
+        while let update = try await updates.next() {
+            if update == .revision(7) {
+                receivedRevision = true
+                break
+            }
+        }
+        #expect(receivedRevision)
+        subscription.cancel()
+        for try await _ in subscription.refreshes {}
+        if case .terminated = remote.yield(8) {} else { Issue.record("The cancelled listener still accepts revisions.") }
+    }
+
     @Test func outputEventsRequireACorrelatedAcknowledgmentAndIncreasingRevisions() throws {
         var decoder = OutputEventDecoder(requestID: "subscription")
         let wrongAck = #"{"version":0,"id":"wrong","result":{"subscribed":true,"revision":4}}"#

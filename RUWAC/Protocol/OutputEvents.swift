@@ -1,8 +1,37 @@
 import Foundation
 
 struct OutputSubscription: Sendable {
-    let revisions: AsyncThrowingStream<UInt64, any Error>
+    enum Refresh: Equatable, Sendable {
+        case revision(UInt64)
+        case connectivityCheck
+    }
+
+    let refreshes: AsyncThrowingStream<Refresh, any Error>
     let cancel: @Sendable () -> Void
+
+    init(checkInterval: Duration = .seconds(15),
+         listen: @escaping @Sendable (@escaping @Sendable (UInt64) -> Void) async throws -> Void) {
+        let (stream, continuation) = AsyncThrowingStream<Refresh, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        refreshes = stream
+        let listener = Task {
+            // A silent SSH channel can outlive its network route. Check the pane on a separate read.
+            let checks = Task {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: checkInterval)
+                    continuation.yield(.connectivityCheck)
+                }
+            }
+            defer { checks.cancel() }
+            do {
+                try await listen { revision in continuation.yield(.revision(revision)) }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in listener.cancel() }
+        cancel = { listener.cancel() }
+    }
 }
 
 struct OutputEventDecoder {

@@ -242,7 +242,7 @@ struct SavedPaneOutputView: View {
             guard live else { return }
             if let subscription = try? transport.outputEvents() {
                 defer { subscription.cancel() }
-                var iterator = subscription.revisions.makeAsyncIterator()
+                var iterator = subscription.refreshes.makeAsyncIterator()
                 while live {
                     // Older daemons and lost event channels fall back to bounded polling.
                     guard (try? await iterator.next()) != nil else { break }
