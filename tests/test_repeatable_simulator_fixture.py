@@ -60,6 +60,15 @@ class SimulatorFixtureTests(unittest.TestCase):
                 self.assertIn("Enter receipts 0", rpc(users[1], "pane.capture", capture)["text"])
                 self.assertIn("Enter receipts 1", rpc(users[0], "pane.capture", capture)["text"])
 
+                # Both simulator lanes must encounter the scripted disconnect on their own fifth capture.
+                for run in runs:
+                    username = "reconnect@" + run
+                    for tick in range(1, 5):
+                        self.assertIn(f"Live tick {tick}", rpc(username, "pane.capture", capture)["text"])
+                    with self.assertRaises((ValueError, EOFError, OSError, paramiko.SSHException)):
+                        rpc(username, "pane.capture", capture)
+                    self.assertIn("Live tick 6", rpc(username, "pane.capture", capture)["text"])
+
                 helper = ThreadFixture(root / "local-template").command
                 receipts = []
                 for run in runs:
