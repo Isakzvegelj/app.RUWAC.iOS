@@ -152,7 +152,7 @@ struct HostImportPlan: Equatable {
             }
             if previous.endpoint == host.endpoint,
                host.fingerprint.isEmpty || previous.fingerprint == host.fingerprint,
-               previous.executable == host.executable, previous.socket == host.socket {
+               previous.executable == host.executable, previous.socket.utf8.elementsEqual(host.socket.utf8) {
                 skipped += 1
             } else {
                 guard correctedIDs.insert(previous.id).inserted else {
