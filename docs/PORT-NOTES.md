@@ -224,5 +224,5 @@ The runner uses the repository's package revisions and caches build products
 under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
 credentials, executes `SavedSSHTransportTests`, checks that every case passed
 and stops the fixture. The generated Ed25519 key exercises SSH public-key
-authentication. The iPhone and iPad simulator runs cover Apple Keychain and UI
-integration separately.
+authentication. Apple Keychain behavior and the iPhone and iPad UI require separate
+verification on Apple platforms.
