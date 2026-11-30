@@ -123,6 +123,15 @@ struct HostImportPlan: Equatable {
 
         var id: String { previous.id }
 
+        var socketByteDifference: (saved: String, incoming: String)? {
+            guard previous.socket == incoming.socket,
+                  !previous.socket.utf8.elementsEqual(incoming.socket.utf8) else { return nil }
+            func hex(_ path: String) -> String {
+                path.utf8.map { String(format: "%02X", $0) }.joined(separator: " ")
+            }
+            return (hex(previous.socket), hex(incoming.socket))
+        }
+
         var replacement: SavedHost {
             var host = incoming
             host.id = previous.id
