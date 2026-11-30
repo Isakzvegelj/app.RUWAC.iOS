@@ -135,14 +135,18 @@ struct RuwacClient: Sendable {
                 guard let paste = TerminalInput.bracketed(draft) else { throw TerminalInputError.invalidDraft }
                 try await queueText(paste, pane: pane, operation: operation + "-paste")
                 if sendEnter {
-                    try await verify(target, session: session, pane: pane)
+                    do {
+                        try await verify(target, session: session, pane: pane)
+                    } catch {
+                        throw TerminalInputError.pasteQueuedWithoutEnter
+                    }
                     try await queueKey(.enter, pane: pane, operation: operation + "-enter")
                 }
             case .key(let key):
                 try await queueKey(key, pane: pane, operation: operation + "-key")
             }
-        } catch TerminalInputError.invalidDraft {
-            throw TerminalInputError.invalidDraft
+        } catch let error as TerminalInputError where error == .invalidDraft || error == .pasteQueuedWithoutEnter {
+            throw error
         } catch {
             throw TerminalInputError.deliveryUncertain
         }
