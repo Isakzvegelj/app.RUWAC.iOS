@@ -197,3 +197,15 @@ acknowledged SSH requests were limited to discovery and capture.
 | --- | --- | --- | --- |
 | iPhone 17 Pro | 21 passed | 8 passed | `TestResults/20261130T010007Z.xcresult` |
 | iPad Pro 13-inch (M5) | 21 passed | 8 passed | `WindowPane-iPad/TestResults/20261130T010315Z.xcresult` |
+
+After both simulator runs complete successfully, check the two result bundles
+before recording SSH fixture qualification. Run from the repository root.
+
+```sh
+python3 ops/verify_fixture_results.py --iphone phone.xcresult --ipad tablet.xcresult
+```
+
+The check requires successful results for all seven synthetic SSH fixture
+cases on each device family. A skipped suite, a filtered-out mandatory case,
+or a bundle from the wrong family fails the check. Real-daemon interoperability
+and physical-device operation require separate evidence.
