@@ -1,0 +1,22 @@
+{
+  "IOS-HOST-001": {
+    "behavior": "Stale import reviews preserve the current catalog",
+    "test": "RUWACTests/HostCatalogTests.swift",
+    "method": "staleReviewAndUnreadableCatalogCannotOverwriteSavedHosts"
+  },
+  "IOS-SSH-001": {
+    "behavior": "Refuse a changed host key before authentication",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testChangedHostKeyBlocksBeforeAuthentication"
+  },
+  "IOS-OUTPUT-001": {
+    "behavior": "Bound pane captures and accept legacy plain output",
+    "test": "RUWACTests/SavedSSHTransportTests.swift",
+    "method": "testPaneCaptureValidatesOutputAndSupportsLegacyPlainReply"
+  },
+  "IOS-INPUT-001": {
+    "behavior": "Refuse changed foreground identity and stop after uncertain delivery",
+    "test": "RUWACTests/SavedSSHTransportTests.swift",
+    "method": "testInputChecksForegroundAndNeverContinuesAfterAnUncertainPaste"
+  }
+}
