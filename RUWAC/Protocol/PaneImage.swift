@@ -1,3 +1,4 @@
+import CoreTransferable
 import CoreGraphics
 import CryptoKit
 import Foundation
@@ -58,6 +59,18 @@ struct PanePNG: Identifiable, Sendable {
         let bytes = output as Data
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         return Self(bytes: bytes, sha256: digest, width: image.width, height: image.height)
+    }
+}
+
+extension PanePNG: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            try fromTemporaryFile(received.file)
+        }
+    }
+
+    static func fromTemporaryFile(_ url: URL) throws -> Self {
+        try normalize(readBoundedFile(url, limit: sourceLimit))
     }
 }
 

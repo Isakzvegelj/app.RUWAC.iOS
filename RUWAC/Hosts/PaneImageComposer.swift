@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -20,6 +21,7 @@ struct PaneImageComposer: View {
     let uncertainDelivery: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @State private var photo: PhotosPickerItem?
     @State private var browsingFiles = false
     @State private var importing: UUID?
     @State private var work: Work?
@@ -57,7 +59,10 @@ struct PaneImageComposer: View {
                 }
             } else {
                 Section {
-                    Button("Choose Image", systemImage: "folder") { browsingFiles = true }
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label("Choose from Photos", systemImage: "photo.on.rectangle")
+                    }
+                    Button("Choose from Files", systemImage: "folder") { browsingFiles = true }
                     PasteButton(supportedContentTypes: [.image], payloadAction: pasteImage)
                     if let image = selected {
                         Button("Review Attachment") { prepare(image) }
@@ -83,6 +88,20 @@ struct PaneImageComposer: View {
             case .failure: issue = PaneImageError.invalidImage.localizedDescription
             }
         }
+        .task(id: photo) {
+            guard let item = photo else { return }
+            let id = beginImport()
+            do {
+                guard let image = try await item.loadTransferable(type: PanePNG.self) else {
+                    throw PaneImageError.invalidImage
+                }
+                try Task.checkCancellation()
+                finishImport(id, .success(image))
+            } catch {
+                if !Task.isCancelled { finishImport(id, .failure(error)) }
+            }
+            if photo == item { photo = nil }
+        }
         .task(id: work?.id) {
             if let work { await execute(work) }
         }
@@ -96,12 +115,19 @@ struct PaneImageComposer: View {
         work = nil
         approval = nil
         importing = nil
+        photo = nil
+    }
+
+    private func beginImport() -> UUID {
+        let id = UUID()
+        importing = id
+        selected = nil
+        issue = nil
+        return id
     }
 
     private func loadFile(_ url: URL) {
-        let id = UUID()
-        importing = id
-        issue = nil
+        let id = beginImport()
         Task {
             do {
                 let image = try await Task.detached(priority: .userInitiated) { try PanePNG.fromFile(url) }.value
@@ -119,13 +145,11 @@ struct PaneImageComposer: View {
             issue = PaneImageError.invalidImage.localizedDescription
             return
         }
-        let id = UUID()
-        importing = id
-        issue = nil
+        let id = beginImport()
         _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
             let result = Result {
                 guard let url else { throw PaneImageError.invalidImage }
-                return try PanePNG.normalize(readBoundedFile(url, limit: PanePNG.sourceLimit))
+                return try PanePNG.fromTemporaryFile(url)
             }
             Task { @MainActor in finishImport(id, result) }
         }
