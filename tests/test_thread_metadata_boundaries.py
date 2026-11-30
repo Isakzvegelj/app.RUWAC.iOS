@@ -1,8 +1,10 @@
 import importlib.util
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "RUWAC/Resources/saved-threads.py"
 spec = importlib.util.spec_from_file_location("saved_threads", SOURCE)
@@ -11,6 +13,31 @@ spec.loader.exec_module(helper)
 
 
 class ThreadMetadataBoundaries(unittest.TestCase):
+    def test_codex_title_at_first_complete_tail_record(self):
+        identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        record = json.dumps({"id": identity, "thread_name": "Current name"}).encode() + b"\n"
+        with tempfile.TemporaryDirectory(dir=".") as scratch, patch.object(helper, "CODEX_TITLE_BYTES", len(record)):
+            home = Path(scratch)
+            path = home / "session_index.jsonl"
+            path.write_bytes(b"older entry\n" + record)
+            self.assertEqual(helper.codex_titles(home), {identity: "Current name"})
+            path.write_bytes(b"partial entry" + record)
+            self.assertEqual(helper.codex_titles(home), {})
+
+    def test_unavailable_codex_title_index_still_returns_database_rows(self):
+        identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        with tempfile.TemporaryDirectory(dir=".") as scratch, patch.dict(helper.os.environ, CODEX_HOME=scratch):
+            home = Path(scratch)
+            (home / "session_index.jsonl").touch()
+            with sqlite3.connect(home / "state_5.sqlite") as db:
+                db.execute("CREATE TABLE threads(id, title, cwd, updated_at, archived, source)")
+                db.execute("INSERT INTO threads VALUES(?,?,?,?,?,?)",
+                           (identity, "SQLite title", "/project", 1, 0, "cli"))
+            with patch.object(Path, "open", side_effect=FileNotFoundError):
+                page = helper.listing({"query": "SQLite title"}, "codex")
+            self.assertEqual([row["id"] for row in page["threads"]], [identity])
+            self.assertTrue(page["threads"][0]["resumable"])
+
     def metadata(self, content):
         with tempfile.TemporaryDirectory(dir=".") as scratch:
             file = Path(scratch) / "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl"

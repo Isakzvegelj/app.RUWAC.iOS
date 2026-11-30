@@ -17,6 +17,7 @@ from pathlib import Path
 
 PAGE_SIZE = 100
 MAX_OFFSET = 100_000
+CODEX_TITLE_BYTES = 16 * 1024 * 1024
 REQUEST_LIMIT = 16_384
 REPLY_LIMIT = 1_048_576
 START = time.monotonic()
@@ -81,13 +82,22 @@ def is_review(source):
 def codex_titles(home):
     names = {}
     path = home / "session_index.jsonl"
-    if path.is_symlink() or not path.is_file():
+    try:
+        if path.is_symlink() or not path.is_file():
+            return names
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            skip = max(0, size - CODEX_TITLE_BYTES)
+            if skip:
+                stream.seek(skip - 1)
+                partial = stream.read(1) != b"\n"
+            else:
+                partial = False
+            lines = stream.read(min(size, CODEX_TITLE_BYTES)).splitlines()
+    except OSError:
+        # The optional display-name index can rotate independently of the thread database.
         return names
-    with path.open("rb") as stream:
-        skip = max(0, path.stat().st_size - 16 * 1024 * 1024)
-        stream.seek(skip)
-        lines = stream.read(16 * 1024 * 1024).splitlines()
-    for entry in objects(lines[bool(skip):]):
+    for entry in objects(lines[1:] if partial else lines):
         identity = entry.get("id")
         label = printable(entry.get("thread_name"), 240)
         if isinstance(identity, str) and label and THREAD_ID.fullmatch(identity):
