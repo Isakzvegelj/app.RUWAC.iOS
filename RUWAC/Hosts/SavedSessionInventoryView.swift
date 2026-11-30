@@ -18,13 +18,7 @@ struct SavedSessionInventoryView: View {
                 }
         }
         .navigationDestination(for: TerminalSelection.self) { terminal in
-            SavedHostRead(
-                host: host, title: terminal.title, loadTitle: "Load Pane Output",
-                loadingTitle: "Loading Pane Output…", failureTitle: "Couldn’t Load Pane Output",
-                loadValue: { try await $0.snapshot(of: terminal.pane, format: .ansi) }
-            ) { snapshot, refresh in
-                SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, refresh: refresh)
-            }
+            SavedPaneOutputView(host: host, terminal: terminal)
         }
     }
 
@@ -52,5 +46,21 @@ struct SavedSessionInventoryView: View {
 
     private func windowTitle(_ window: SessionWindow) -> String {
         window.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? window.id : window.name
+    }
+}
+
+private struct SavedPaneOutputView: View {
+    let host: SavedHost
+    let terminal: TerminalSelection
+    @State private var colors = true
+
+    var body: some View {
+        SavedHostRead(
+            host: host, title: terminal.title, loadTitle: "Load Pane Output",
+            loadingTitle: "Loading Pane Output…", failureTitle: "Couldn’t Load Pane Output",
+            loadValue: { try await $0.snapshot(of: terminal.pane, format: .ansi) }
+        ) { snapshot, refresh in
+            SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $colors, refresh: refresh)
+        }
     }
 }

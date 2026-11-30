@@ -100,11 +100,13 @@ private struct WindowsView: View {
 private struct SnapshotView: View {
     let terminal: TerminalSelection
     let client: RuwacClient
+    @State private var colors = true
+
     var body: some View {
         RemoteContent(loading: "Loading snapshot…", failure: "Couldn't Load Snapshot") {
             try await client.snapshot(of: terminal.pane, format: .ansi)
         } content: { snapshot, refresh in
-            SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, refresh: refresh)
+            SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, colors: $colors, refresh: refresh)
         }
         .navigationTitle(terminal.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -115,9 +117,9 @@ struct SnapshotPresentation: View {
     let title: String
     let snapshot: PaneSnapshot
     let isDemo: Bool
+    @Binding var colors: Bool
     let refresh: () -> Void
 
-    @State private var colors = true
     @State private var fullscreen = false
 
     private var status: LocalizedStringKey {

@@ -2,8 +2,8 @@
 
 ## References inspected
 
-The filtered cvf intake for window and pane discovery verified Android
-**0.2.14, build 22** and Linux **0.4.87**. Android's README, acceptance notes, host-import format,
+The filtered cvf intake for saved-host pane output verified Android
+**0.2.14, build 22** and Linux **0.4.93**. Android's README, acceptance notes, host-import format,
 terminal screen, color renderer and capture request define the mobile UX.
 Linux's API contract, protocol v0, inventory handlers and terminal grid export
 define the wire behavior. The protocol change review below uses Linux 0.4.81 as
@@ -15,7 +15,7 @@ release version.
 | Workflow | Current SwiftUI behavior | Remaining parity |
 | --- | --- | --- |
 | Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. | Editing/removing saved metadata, job metadata, searchable agent inventory and connection tabs. |
-| Existing terminals | Demo hosts can fetch up to 200 lines from the active buffer, including saved output from ended panes. Saved hosts show read-only inventory. | Live pane capture, auto-refresh, follow mode, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
+| Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. | Auto-refresh, follow mode, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
 | Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot and keeps its color setting when dismissed. | Refresh within fullscreen and restoration of its scroll position. Connection and input controls depend on live transport. |
 | Reconnect | Each saved-host discovery uses a bounded SSH connection and retains the configured executable and socket. | Reattach to the same engine and opaque session/window/pane IDs. Preserve drafts across disconnect and compare process identity before enabling input. |
 | Saved Codex/Claude threads | Pending. | Add searchable, paged metadata. Explicit resume must resolve the exact thread ID and folder, preserve the current pane, and handle reuse or refusal. Keep internal reviews unresumable. |
@@ -66,7 +66,7 @@ A portable import can include the connection metadata fields
 
 SwiftUI owns local navigation and selection. On iPad the Hosts list can sit beside the selected host. On iPhone the same flow uses stacked navigation. A typed read-only client owns protocol v0 and uses a fixture or a saved-host transport. The SSH transport accepts `session.list` with empty parameters and `window.list` or `pane.list` with one valid session ID. It submits JSON over stdin to the saved Linux `ruwac [--socket …] request` command, which forwards to the existing same-UID Unix socket. The command receives a quoted executable and socket, and stdout is bounded and checked for response correlation. Each request uses its own pinned SSH exec channel. For password hosts, the selected session's two reads share the password entered for that load. Discovery uses one engine at a time and leaves daemon startup, terminal attachment and terminal input outside the transport.
 
-Android 0.2.14 reuses existing daemons and offers a Sessions picker. iOS opens a read-only inventory for the selected saved-host session. Linux 0.4.87 adds retirement of empty engines when routing new local work. The raw `request` path still uses the configured socket or the current read route, and the three inventory handlers still use protocol v0.
+Android 0.2.14 reuses existing daemons and offers a Sessions picker. iOS opens a read-only inventory for the selected saved-host session and captures output for the selected pane. Linux 0.4.93 updates output subscription handling. The iOS client uses manual snapshots through the raw `request` path, which still uses the configured socket or the current read route.
 
 SwiftNIO SSH negotiates Ed25519 or NIST ECDSA host keys. A saved pin has to
 match the negotiated key. An imported RSA fingerprint or a fingerprint for a
@@ -149,7 +149,7 @@ TEST_RUNNER_RUWAC_SSH_FIXTURE="$(cat "$fixture")" 0rig ios test
 ```
 
 The fixture binds to loopback, uses per-run keys and credentials, validates
-the exec request and accepts only the three discovery RPCs. Its
+the exec request and accepts discovery RPCs plus bounded `pane.capture`. Its
 audit records authentication and request types without credentials. Stop the
 fixture when the runs finish and discard its private manifest.
 

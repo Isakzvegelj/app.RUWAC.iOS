@@ -33,12 +33,23 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(ended.exists)
         XCTAssertTrue(ended.label.contains("Ended") || (ended.value as? String) == "Ended")
         XCTAssertTrue(app.buttons["Refresh Inventory"].exists)
-        ended.tap()
+        let running = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
+        XCTAssertTrue(running.exists)
+        running.tap()
         try signIn(app, password: fixture.password)
         let output = app.staticTexts["snapshot-output"]
         XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH saved pane output")
-        XCTAssertTrue(app.staticTexts["Saved output · Read-only"].exists)
+        XCTAssertEqual(output.label, "SSH running pane output")
+        XCTAssertTrue(app.staticTexts["Live snapshot · Read-only"].exists)
+        app.buttons["Terminal options"].tap()
+        app.buttons["Turn terminal colors off"].tap()
+        app.buttons["Refresh"].tap()
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+        XCTAssertEqual(output.label, "SSH running pane output")
+        app.buttons["Terminal options"].tap()
+        XCTAssertTrue(app.buttons["Turn terminal colors on"].exists)
     }
 
     @MainActor

@@ -23,6 +23,9 @@ project generation and testing in the provisioned checkout at `/app/RUWAC.iOS`.
 See [port notes](docs/PORT-NOTES.md) for reference versions, protocol behavior,
 parity gaps, and release requirements.
 
+For parallel work, start a branch from `main` and open a pull request. The
+integration maintainer reviews and merges changes into `main`.
+
 `app.RUWAC` is the Android mobile client and `app.RUWAC.iOS` is the native iPhone
 and iPad client. Desktop `RUWAC` owns the Linux daemon and GTK UI. The native
 Mac client is a separate project at `/zDev/RUWAC.mOS`. Both native clients use
