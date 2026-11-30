@@ -54,7 +54,7 @@ struct SavedSSHTransport: RuwacTransport {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
         let request = try JSONDecoder().decode(ReadRequest.self, from: ProtocolFrame.decode(frame))
-        guard request.version == 0, Self.permitsDiscovery(request) else {
+        guard request.version == 0, Self.permitsRead(request) else {
             throw SavedSSHError.remoteFailure
         }
         let input = try JSONEncoder().encode(request)
@@ -62,7 +62,7 @@ struct SavedSSHTransport: RuwacTransport {
         return try ProtocolFrame.encode(output)
     }
 
-    private static func permitsDiscovery(_ request: ReadRequest) -> Bool {
+    private static func permitsRead(_ request: ReadRequest) -> Bool {
         switch request.method {
         case .sessions:
             return request.params == .init()
@@ -71,7 +71,12 @@ struct SavedSSHTransport: RuwacTransport {
                   session.wholeMatch(of: /session_[0-9a-fA-F]{32}/) != nil else { return false }
             return request.params == .init(session: session)
         case .capture:
-            return false
+            guard let pane = request.params.pane, pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else {
+                return false
+            }
+            return request.params == .init(
+                pane: pane, lines: ReadRequest.snapshotLines, buffer: "active", format: request.params.format
+            )
         }
     }
 

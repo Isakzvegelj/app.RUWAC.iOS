@@ -2,7 +2,7 @@ import XCTest
 
 final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
-    func testFirstUseVerifiesThenDiscoversSessionWindowsAndPanes() throws {
+    func testFirstUseVerifiesThenShowsReadOnlyPaneOutput() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "fixture")
         let discover = app.buttons["Discover Sessions"]
@@ -33,7 +33,12 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(ended.exists)
         XCTAssertTrue(ended.label.contains("Ended") || (ended.value as? String) == "Ended")
         XCTAssertTrue(app.buttons["Refresh Inventory"].exists)
-        XCTAssertFalse(app.staticTexts["snapshot-output"].exists)
+        ended.tap()
+        try signIn(app, password: fixture.password)
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+        XCTAssertEqual(output.label, "SSH saved pane output")
+        XCTAssertTrue(app.staticTexts["Saved output · Read-only"].exists)
     }
 
     @MainActor

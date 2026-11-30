@@ -80,7 +80,7 @@ struct RuwacClient: Sendable {
         of pane: RuwacPane, format: CaptureFormat = .plain
     ) async throws -> PaneSnapshot {
         var parameters = ReadRequest.Parameters(
-            pane: pane.id, lines: 200, buffer: "active", format: format == .ansi ? .ansi : nil
+            pane: pane.id, lines: ReadRequest.snapshotLines, buffer: "active", format: format == .ansi ? .ansi : nil
         )
         let snapshot: PaneSnapshot
         do {
@@ -125,6 +125,8 @@ struct SessionWindow: Identifiable {
 }
 
 struct ReadRequest: Codable {
+    static let snapshotLines = 200
+
     enum Method: String, Codable {
         case sessions = "session.list"
         case windows = "window.list"

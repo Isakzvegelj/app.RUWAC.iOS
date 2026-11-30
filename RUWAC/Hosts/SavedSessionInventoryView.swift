@@ -1,69 +1,30 @@
 import SwiftUI
 
 struct SavedSessionInventoryView: View {
-    private enum Phase {
-        case ready, loading, loaded([SessionWindow]), failed(String)
-    }
-
-    private struct Request: Identifiable {
-        let id = UUID()
-        let credential: SSHCredential
-    }
-
     let host: SavedHost
     let session: RuwacSession
-    @State private var phase = Phase.ready
-    @State private var request: Request?
-    @State private var askingForPassword = false
-    @State private var didStart = false
 
     var body: some View {
-        Group {
-            switch phase {
-            case .ready:
-                ContentUnavailableView {
-                    Label("Session Inventory", systemImage: "rectangle.stack")
-                } actions: {
-                    Button("Load Windows and Panes", action: discover)
+        SavedHostRead(
+            host: host, title: session.name, loadTitle: "Load Windows and Panes",
+            loadingTitle: "Loading Windows and Panes…", failureTitle: "Couldn’t Load Inventory",
+            loadValue: { try await $0.inventory(in: session) }
+        ) { windows, refresh in
+            inventory(windows)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Refresh Inventory", systemImage: "arrow.clockwise", action: refresh)
+                    }
                 }
-            case .loading:
-                VStack(spacing: 16) {
-                    ProgressView("Loading Windows and Panes…")
-                    Button("Cancel Discovery") { cancel() }
-                }
-            case .loaded(let windows):
-                inventory(windows)
-            case .failed(let message):
-                ContentUnavailableView {
-                    Label("Couldn’t Load Inventory", systemImage: "exclamationmark.circle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Retry", action: discover)
-                }
+        }
+        .navigationDestination(for: TerminalSelection.self) { terminal in
+            SavedHostRead(
+                host: host, title: terminal.title, loadTitle: "Load Pane Output",
+                loadingTitle: "Loading Pane Output…", failureTitle: "Couldn’t Load Pane Output",
+                loadValue: { try await $0.snapshot(of: terminal.pane, format: .ansi) }
+            ) { snapshot, refresh in
+                SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, refresh: refresh)
             }
-        }
-        .navigationTitle(session.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if case .loaded = phase {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Refresh Inventory", systemImage: "arrow.clockwise", action: discover)
-                }
-            }
-        }
-        .task {
-            guard !didStart else { return }
-            didStart = true
-            discover()
-        }
-        .task(id: request?.id) {
-            guard let request else { return }
-            await load(request)
-        }
-        .onDisappear(perform: cancel)
-        .sheet(isPresented: $askingForPassword) {
-            SSHPasswordSheet(login: host.login) { start(.password($0)) }
         }
     }
 
@@ -75,45 +36,21 @@ struct SavedSessionInventoryView: View {
             ForEach(windows) { window in
                 Section {
                     ForEach(Array(window.panes.enumerated()), id: \.element.id) { index, pane in
-                        LabeledContent("Pane \(index + 1)", value: pane.ended ? "Ended" : "Running")
-                            .accessibilityIdentifier(pane.id)
+                        let paneName = "Pane \(index + 1)"
+                        let terminal = TerminalSelection(pane: pane, title: "\(windowTitle(window)) · \(paneName)")
+                        NavigationLink(value: terminal) {
+                            LabeledContent(paneName, value: pane.ended ? "Ended" : "Running")
+                        }
+                        .accessibilityIdentifier(pane.id)
                     }
                 } header: {
-                    let isUnnamed = window.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    Text(verbatim: isUnnamed ? window.id : window.name)
+                    Text(verbatim: windowTitle(window))
                 }
             }
         }
     }
 
-    private func discover() {
-        if host.auth == .password {
-            askingForPassword = true
-        } else {
-            do { start(.phoneKey(try PhoneSSHKey.load())) }
-            catch { phase = .failed(error.localizedDescription) }
-        }
-    }
-
-    private func start(_ credential: SSHCredential) {
-        phase = .loading
-        request = Request(credential: credential)
-    }
-
-    private func cancel() {
-        if request != nil { phase = .ready }
-        request = nil
-    }
-
-    private func load(_ pending: Request) async {
-        defer { if request?.id == pending.id { request = nil } }
-        do {
-            let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: pending.credential))
-            let windows = try await client.inventory(in: session)
-            try Task.checkCancellation()
-            if request?.id == pending.id { phase = .loaded(windows) }
-        } catch {
-            if !Task.isCancelled, request?.id == pending.id { phase = .failed(error.localizedDescription) }
-        }
+    private func windowTitle(_ window: SessionWindow) -> String {
+        window.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? window.id : window.name
     }
 }

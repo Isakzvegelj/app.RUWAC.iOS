@@ -50,15 +50,55 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
-    func testSavedTransportRejectsOutOfScopeDiscoveryRequests() async throws {
+    func testPaneCaptureValidatesOutputAndSupportsLegacyPlainReply() async throws {
+        let fixture = try Fixture.read()
+        let window = "window_" + String(repeating: "1", count: 32)
+        let ended = RuwacPane(id: "pane_" + String(repeating: "1", count: 32), window: window, ended: true)
+        let live = RuwacPane(id: "pane_" + String(repeating: "2", count: 32), window: window, ended: false)
+
+        let normal = RuwacClient(transport: SavedSSHTransport(host: fixture.host(), credential: .password(fixture.password)))
+        let snapshot = try await normal.snapshot(of: ended, format: .ansi)
+        XCTAssertTrue(snapshot.ended)
+        XCTAssertEqual(snapshot.format, .ansi)
+        XCTAssertEqual(TerminalOutput(snapshot.text, format: snapshot.format).plainText, "SSH saved pane output")
+
+        let oldHost = SavedSSHTransport(host: fixture.host(username: "legacy"), credential: .password(fixture.password))
+        let fallback = try await RuwacClient(transport: oldHost).snapshot(of: live, format: .ansi)
+        XCTAssertFalse(fallback.ended)
+        XCTAssertEqual(fallback.format, .plain)
+        XCTAssertEqual(fallback.text, "SSH running pane output")
+
+        let wrong = SavedSSHTransport(host: fixture.host(username: "wrong-pane"), credential: .password(fixture.password))
+        do {
+            _ = try await RuwacClient(transport: wrong).snapshot(of: live, format: .ansi)
+            XCTFail("A reply for another pane was accepted")
+        } catch let error as WireError {
+            XCTAssertEqual(error, .invalidReply)
+        }
+
+        let removed = RuwacPane(id: "pane_" + String(repeating: "9", count: 32), window: window, ended: false)
+        do {
+            _ = try await normal.snapshot(of: removed, format: .ansi)
+            XCTFail("A removed pane returned output")
+        } catch let error as RPCError {
+            XCTAssertEqual(error.code, "STALE_ID")
+        }
+    }
+
+    func testSavedTransportRejectsOutOfScopeReadRequests() async throws {
         let host = SavedHost(
             name: "Test", hostname: "127.0.0.1", port: 1, username: "test",
             fingerprint: "SHA256:" + String(repeating: "A", count: 43)
         )
         let transport = SavedSSHTransport(host: host, credential: .password("fixture-only"))
         let session = "session_" + String(repeating: "1", count: 32)
+        let pane = "pane_" + String(repeating: "1", count: 32)
         let cases: [(ReadRequest.Method, ReadRequest.Parameters)] = [
-            (.capture, .init(pane: "pane_" + String(repeating: "1", count: 32), lines: 200)),
+            (.capture, .init(pane: pane, lines: 200)),
+            (.capture, .init(pane: pane, lines: 201, buffer: "active")),
+            (.capture, .init(pane: pane, lines: 200, buffer: "primary")),
+            (.capture, .init(session: session, pane: pane, lines: 200, buffer: "active")),
+            (.capture, .init(pane: "other", lines: 200, buffer: "active")),
             (.sessions, .init(session: session)),
             (.windows, .init()),
             (.windows, .init(session: "other")),

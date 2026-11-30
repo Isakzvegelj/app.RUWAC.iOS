@@ -62,7 +62,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id"}
+        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"}
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
@@ -96,6 +96,32 @@ def discovery_reply(query, username, audit):
     if method == "session.list":
         assert params == {}
         session = None
+    elif method == "pane.capture":
+        pane = params.get("pane")
+        assert re.fullmatch(r"pane_[0-9a-fA-F]{32}", pane)
+        expected = {"pane": pane, "lines": 200, "buffer": "active"}
+        if "format" in params:
+            assert params["format"] in {"ansi", "plain"}
+            expected["format"] = params["format"]
+        assert params == expected
+        audit("request", method=method, pane=pane, format=params.get("format"), username=username)
+        reply = {"version": 0, "id": query["id"]}
+        if pane not in {ENDED_PANE, RUNNING_PANE, SHELL_PANE}:
+            reply["error"] = {"code": "STALE_ID", "message": "pane does not exist"}
+            return reply, 1
+        if username == "legacy" and params.get("format") == "ansi":
+            reply["error"] = {"code": "INVALID_PARAMS", "message": "unsupported format"}
+            return reply, 1
+        ended = pane == ENDED_PANE
+        text = "SSH saved pane output" if ended else "SSH running pane output"
+        format = params.get("format", "plain")
+        if format == "ansi":
+            text = "\033[32m" + text + "\033[0m"
+        reply["result"] = {
+            "pane": SHELL_PANE if username == "wrong-pane" else pane,
+            "ended": ended, "text": text, "lines": 1, "buffer": "active", "format": format,
+        }
+        return reply, 0
     else:
         assert method in {"window.list", "pane.list"} and isinstance(params, dict) and set(params) == {"session"}
         session = params["session"]

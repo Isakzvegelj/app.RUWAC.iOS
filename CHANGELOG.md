@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added read-only pane snapshots for saved hosts, with manual refresh and
+  fullscreen viewing over pinned SSH.
 - Added read-only window and pane discovery for saved hosts. Session inventory
   shows running and ended panes in server order over pinned SSH.
 - Added pinned SSH session discovery for saved hosts, with first-use fingerprint

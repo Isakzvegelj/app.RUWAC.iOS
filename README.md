@@ -8,7 +8,8 @@ Confirm a first-use fingerprint against a trusted source. For key login, use
 **Show Phone SSH Key** and enroll the displayed public key on the SSH account.
 Discovery lists sessions from the existing daemon selected by the saved socket.
 Select a session to see its windows and their running or ended panes. Password
-hosts prompt once per inventory load. Live pane output is a separate step.
+hosts prompt once per inventory load. Select a pane to view its latest read-only
+snapshot, including saved output for ended panes. Refresh requests a new snapshot.
 
 Open **Workbench → Workshop → Pane 1** to see a read-only color snapshot.
 Use **Terminal options** to turn colors off or **Fullscreen terminal** to expand

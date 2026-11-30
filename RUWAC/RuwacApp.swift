@@ -57,7 +57,7 @@ private struct SessionsView: View {
     }
 }
 
-private struct TerminalSelection: Hashable {
+struct TerminalSelection: Hashable {
     let pane: RuwacPane
     let title: String
 }
@@ -100,60 +100,76 @@ private struct WindowsView: View {
 private struct SnapshotView: View {
     let terminal: TerminalSelection
     let client: RuwacClient
-    @State private var colors = true
-    @State private var fullscreen = false
-
     var body: some View {
         RemoteContent(loading: "Loading snapshot…", failure: "Couldn't Load Snapshot") {
-            let snapshot = try await client.snapshot(of: terminal.pane, format: .ansi)
-            return (ended: snapshot.ended, output: TerminalOutput(snapshot.text, format: snapshot.format))
-        } content: { capture, refresh in
-            VStack(alignment: .leading, spacing: 0) {
-                Label(capture.ended ? "Saved output · Read-only" : "Demo snapshot · Read-only", systemImage: "terminal")
-                    .font(.subheadline)
-                    .padding()
-                Divider()
-                SnapshotOutputView(output: capture.output, colors: colors, identifier: "snapshot-output")
-            }
-            .accessibilityHidden(fullscreen)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    refreshButton(refresh)
-                    Button {
-                        fullscreen = true
-                    } label: {
-                        Label("Fullscreen terminal", systemImage: "arrow.up.left.and.arrow.down.right")
-                    }
-                    Menu {
-                        colorButton
-                    } label: {
-                        Label("Terminal options", systemImage: "ellipsis.circle")
-                    }
-                }
-            }
-            .fullScreenCover(isPresented: $fullscreen) {
-                NavigationStack {
-                    SnapshotOutputView(output: capture.output, colors: colors, identifier: "fullscreen-snapshot-output")
-                        .navigationTitle(terminal.title)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Exit fullscreen") { fullscreen = false }
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Menu {
-                                    colorButton
-                                } label: {
-                                    Label("Terminal options", systemImage: "ellipsis.circle")
-                                }
-                                .accessibilityIdentifier("fullscreen-terminal-options")
-                            }
-                        }
-                }
-            }
+            try await client.snapshot(of: terminal.pane, format: .ansi)
+        } content: { snapshot, refresh in
+            SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, refresh: refresh)
         }
         .navigationTitle(terminal.title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct SnapshotPresentation: View {
+    let title: String
+    let snapshot: PaneSnapshot
+    let isDemo: Bool
+    let refresh: () -> Void
+
+    @State private var colors = true
+    @State private var fullscreen = false
+
+    private var status: LocalizedStringKey {
+        if snapshot.ended { return "Saved output · Read-only" }
+        return isDemo ? "Demo snapshot · Read-only" : "Live snapshot · Read-only"
+    }
+
+    var body: some View {
+        let output = TerminalOutput(snapshot.text, format: snapshot.format)
+        VStack(alignment: .leading, spacing: 0) {
+            Label(status, systemImage: "terminal")
+                .font(.subheadline)
+                .padding()
+            Divider()
+            SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output")
+        }
+        .accessibilityHidden(fullscreen)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                refreshButton(refresh)
+                Button {
+                    fullscreen = true
+                } label: {
+                    Label("Fullscreen terminal", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                Menu {
+                    colorButton
+                } label: {
+                    Label("Terminal options", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $fullscreen) {
+            NavigationStack {
+                SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output")
+                    .navigationTitle(title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Exit fullscreen") { fullscreen = false }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                colorButton
+                            } label: {
+                                Label("Terminal options", systemImage: "ellipsis.circle")
+                            }
+                            .accessibilityIdentifier("fullscreen-terminal-options")
+                        }
+                    }
+            }
+        }
     }
 
     private var colorButton: some View {
