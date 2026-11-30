@@ -172,15 +172,19 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         draft.tap()
         draft.typeText("unsent tab draft")
         app.buttons["Connection Tabs"].tap()
-        app.buttons["Second fixture"].tap()
-        XCTAssertTrue(app.navigationBars["Second fixture"].waitForExistence(timeout: 8))
+        let second = app.buttons["SSH fixture host · fixture@127.0.0.1:\(fixture.port)"]
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        second.tap()
+        XCTAssertTrue(app.buttons["host-tab-second-fixture"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["host-tab-second-fixture"].isSelected)
         XCTAssertFalse(draft.exists)
         app.buttons["host-tab-ssh-fixture"].tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 12))
         XCTAssertEqual(draft.value as? String, "unsent tab draft")
         app.buttons["Connection Tabs"].tap()
         app.buttons["Close Current Tab"].tap()
-        XCTAssertTrue(app.navigationBars["Second fixture"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["host-tab-second-fixture"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["host-tab-second-fixture"].isSelected)
         XCTAssertFalse(app.buttons["host-tab-ssh-fixture"].exists)
     }
 
@@ -209,7 +213,6 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         if secondHost {
             var other = host
             other["id"] = "second-fixture"
-            other["name"] = "Second fixture"
             other["username"] = "fixture"
             hosts.append(other)
         }
@@ -222,7 +225,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let commit = app.buttons["Import Hosts"]
         XCTAssertTrue(commit.waitForExistence(timeout: 8))
         commit.tap()
-        let saved = app.staticTexts["SSH fixture host"]
+        let saved = app.staticTexts[secondHost ? "\(username)@127.0.0.1:\(fixture.port)" : "SSH fixture host"]
         XCTAssertTrue(saved.waitForExistence(timeout: 8))
         saved.tap()
         return app
