@@ -174,6 +174,27 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertEqual(transport.command, #"exec '/fixture/ruwac' --socket '/tmp/one'\''s socket' request"#)
     }
 
+    func testResolvedThreadDaemonSupportsResumeAndReceiptLookupOverSSH() async throws {
+        let fixture = try Fixture.read()
+        var bookmark = fixture.host(username: "threads-ui")
+        bookmark.socket = ""
+        let credential = SSHCredential.password(fixture.password)
+        let route = try await SavedSSHTransport(host: bookmark, credential: credential).resolvedPaneHost()
+        XCTAssertEqual(route.socket, "/fixture/socket path")
+        let transport = SavedSSHTransport(host: route, credential: credential)
+        let threads = SavedThreadClient(transport: transport)
+        let page = try await threads.search(provider: .claude, query: "Claude fixture", offset: 0, includeInternal: false)
+        let thread = try XCTUnwrap(page.threads.first)
+        let receipt = try await threads.resume(thread, provider: .claude)
+        let client = RuwacClient(transport: transport)
+        let sessions = try await client.sessions()
+        let session = try XCTUnwrap(sessions.first { $0.id == receipt.sessionID })
+        let windows = try await client.inventory(in: session)
+        let pane = try XCTUnwrap(windows.flatMap(\.panes).first { $0.id == receipt.paneID })
+        let snapshot = try await client.snapshot(of: pane)
+        XCTAssertEqual(snapshot.text, "Resumed fixture output")
+    }
+
     func testCodexAndClaudeThreadMetadataAndExactResumeAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let transport = SavedSSHTransport(host: fixture.host(username: "threads"), credential: .password(fixture.password))
