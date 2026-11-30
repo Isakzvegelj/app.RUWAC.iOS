@@ -93,13 +93,19 @@ struct SavedPaneOutputView: View {
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
-                Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
+                let destination = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
+                if let text = proposed?.input.draft {
+                    Text(verbatim: destination + "\n\n" + text)
+                } else {
+                    Text(verbatim: destination)
+                }
             }
         }
     }
 
     private var confirmationTitle: String {
         if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
+        if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
         return "Paste and Send Enter"
     }
 
@@ -139,6 +145,8 @@ struct SavedPaneOutputView: View {
                             .buttonStyle(.bordered)
                             .disabled(!inputEnabled)
                         Menu("Keys") {
+                            Button("Paste without Enter") { propose(.text(draft, sendEnter: false)) }
+                                .disabled(TerminalInput.bracketed(draft) == nil)
                             ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in
                                 Button(key.rawValue) { propose(.key(key)) }
                             }
@@ -245,7 +253,7 @@ struct SavedPaneOutputView: View {
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
-            if case .text(let sent) = action.proposal.input, sent == draft { draft = "" }
+            if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(draft.utf8) { draft = "" }
             if credential != nil { refresh() }
         } catch TerminalInputError.deliveryUncertain {
             uncertain = true

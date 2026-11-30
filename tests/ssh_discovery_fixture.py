@@ -95,6 +95,7 @@ class Terminal:
         self.captures = {}
         self.jobs = {}
         self.entered = {}
+        self.pasted = {}
 
     def request(self, method, params, username, operation):
         with self.lock:
@@ -114,6 +115,7 @@ class Terminal:
                 text = params["text"]
                 if match[2] == "paste":
                     assert text.startswith("\x1b[200~") and text.endswith("\x1b[201~")
+                    self.pasted[username] = self.pasted.get(username, 0) + 1
                 else:
                     assert match[2] == "key" and text in {"\x1b[D", "\x1b[C", "\x1b[1;2D"}
                 if username == "lost-paste":
@@ -131,7 +133,7 @@ class Terminal:
             self.captures[username] = count
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
-            return f"SSH running pane output\nLive tick {count}\nEnter receipts {self.entered.get(username, 0)}"
+            return f"SSH running pane output\nLive tick {count}\nPaste receipts {self.pasted.get(username, 0)}\nEnter receipts {self.entered.get(username, 0)}"
 
 
 def discovery_reply(query, username, audit, terminal):

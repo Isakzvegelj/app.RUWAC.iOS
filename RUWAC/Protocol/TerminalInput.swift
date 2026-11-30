@@ -33,7 +33,12 @@ struct TerminalJob: Decodable, Equatable, Sendable {
 }
 
 enum TerminalInput: Equatable, Sendable {
-    case text(String), key(TerminalKey)
+    case text(String, sendEnter: Bool = true), key(TerminalKey)
+
+    var draft: String? {
+        if case .text(let text, _) = self { return text }
+        return nil
+    }
 
     private static let pasteStart = "\u{1B}[200~"
     private static let pasteEnd = "\u{1B}[201~"
