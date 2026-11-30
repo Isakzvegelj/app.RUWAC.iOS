@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added confirmed terminal text and Enter, foreground auto-refresh, and reconnect with the draft preserved for saved hosts.
+
 ## v0.2.14i2 - 2026-11-30 - ios
 - Added the RUWAC app icon for iPhone, iPad, and TestFlight using the Android app's terminal artwork.
 

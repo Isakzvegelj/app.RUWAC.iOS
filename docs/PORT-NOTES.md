@@ -2,6 +2,10 @@
 
 ## References inspected
 
+The terminal interaction intake verified Android **0.2.14, build 22** and
+Linux **0.4.96**. The Swift client follows Android's explicit bracketed paste
+and Enter flow over pinned SSH.
+
 The filtered cvf intake for saved-host pane output verified Android
 **0.2.14, build 22** and Linux **0.4.93**. Android's README, acceptance notes, host-import format,
 terminal screen, color renderer and capture request define the mobile UX.
@@ -15,11 +19,11 @@ release version.
 | Workflow | Current SwiftUI behavior | Remaining parity |
 | --- | --- | --- |
 | Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. | Editing/removing saved metadata, job metadata, searchable agent inventory and connection tabs. |
-| Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. | Auto-refresh, follow mode, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
+| Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. Running saved panes poll while the app is active. | Event streaming, follow mode, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
 | Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot. Manual refresh keeps the color setting. | Refresh within fullscreen and restoration of its scroll position. Connection and input controls depend on live transport. |
-| Reconnect | Each saved-host discovery uses a bounded SSH connection and retains the configured executable and socket. | Reattach to the same engine and opaque session/window/pane IDs. Preserve drafts across disconnect and compare process identity before enabling input. |
+| Reconnect | Reconnect retains the draft and last snapshot and checks the same saved SSH endpoint, session, window, pane, root PID and process start time. | Persist drafts and connection tabs across navigation and app restarts. |
 | Saved Codex/Claude threads | Pending. | Add searchable, paged metadata. Explicit resume must resolve the exact thread ID and folder, preserve the current pane, and handle reuse or refusal. Keep internal reviews unresumable. |
-| Explicit input, images and files | Observation only. | Bind confirmation to the exact pane and live foreground identity. Cover text, Enter, key shortcuts, prompt pickers and explicit new-window creation. Support image selection from Files or clipboard, preview the normalized image, stage it privately over pinned SSH, check Codex capability and acknowledgement, and require inspection after uncertain delivery. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
+| Explicit input, images and files | Confirmed bracketed paste plus Enter and standalone Enter. The client verifies the exact pane and foreground process before each request and holds the draft on uncertain delivery. | Other key shortcuts, prompt pickers, new-window creation, and the Android image preview and attachment flow. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
 | Host trust and credentials | Explicit first-use SHA256 verification, pinned handshakes and changed-key refusal. Passwords are requested per discovery. A device-only Keychain Ed25519 key supports manual public-key enrollment. | Optional Keychain password saving, key enrollment from the app and remote installation or updates. |
 | Speech | Pending. | On-device dictation into an editable draft and accessible TTS for a selected snapshot. Validate Apple speech availability and permissions. |
 | VPN and home network | Pending. | Preserve the independent home-network hint, connection status and explicit VPN actions. Review Network Extension entitlement, privacy requirements and VPN engine licensing before importing private setups. |
@@ -27,6 +31,15 @@ release version.
 | GTK, RDP, web preview and desktop services | Outside the phone port scope. | Keep PTYs, focus, terminal buffers, checkpoints and provider processes in the Linux daemon. |
 
 ## Protocol and app structure
+
+The terminal screen uses one bounded capture at a time, two seconds apart,
+with manual refresh and a pause toggle. The daemon's `job.query` supplies the
+process identity. Input requires it, so older engines remain read-only.
+Linux 0.4.96 accepts `pane.sendText` and `pane.sendKey` as separate operations.
+The client uses distinct idempotency keys and checks process and foreground
+identity before both operations. Linux does not make the checks and the writes
+atomic. A missing or ambiguous receipt stops the sequence and requires the
+user to inspect the output before another send. The client never retries input.
 
 The 2026-11-29 intake again verified Android **0.2.13, build 21** and Linux
 **0.4.85**. Add Host follows Android's metadata validation, with port 9223 and
