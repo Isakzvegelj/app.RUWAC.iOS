@@ -212,7 +212,8 @@ struct SavedPaneOutputView: View {
                 try Task.checkCancellation()
                 observedHost = route
             }
-            let client = RuwacClient(transport: SavedSSHTransport(host: route, credential: credential))
+            let transport = SavedSSHTransport(host: route, credential: credential)
+            let client = RuwacClient(transport: transport)
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
@@ -238,21 +239,35 @@ struct SavedPaneOutputView: View {
             try Task.checkCancellation()
             snapshot = first
             checkedOutputAvailable = uncertain
+            guard live else { return }
+            if let subscription = try? transport.outputEvents() {
+                defer { subscription.cancel() }
+                var iterator = subscription.revisions.makeAsyncIterator()
+                while live {
+                    // Older daemons and lost event channels fall back to bounded polling.
+                    guard (try? await iterator.next()) != nil else { break }
+                    try await Task.sleep(for: .milliseconds(250))
+                    if try await refreshSnapshot(using: client) { return }
+                }
+            }
             while live {
                 try await Task.sleep(for: .seconds(2))
-                let next = try await client.snapshot(of: terminal.pane, format: .ansi)
-                try Task.checkCancellation()
-                if next.text != snapshot?.text || next.ended != snapshot?.ended || next.format != snapshot?.format {
-                    snapshot = next
-                }
-                if next.ended {
-                    job = nil
-                    return
-                }
+                if try await refreshSnapshot(using: client) { return }
             }
         } catch {
             if !Task.isCancelled { disconnect(error) }
         }
+    }
+
+    private func refreshSnapshot(using client: RuwacClient) async throws -> Bool {
+        try Task.checkCancellation()
+        let next = try await client.snapshot(of: terminal.pane, format: .ansi)
+        try Task.checkCancellation()
+        if next.text != snapshot?.text || next.ended != snapshot?.ended || next.format != snapshot?.format {
+            snapshot = next
+        }
+        if next.ended { job = nil }
+        return next.ended
     }
 
     private func propose(_ input: TerminalInput) {

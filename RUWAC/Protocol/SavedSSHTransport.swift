@@ -123,6 +123,25 @@ struct SavedSSHTransport: RuwacTransport {
         return path
     }
 
+    func outputEvents() throws -> OutputSubscription {
+        guard !host.fingerprint.isEmpty, host.socket.hasPrefix("/") else { throw SavedSSHError.remoteFailure }
+        let id = UUID().uuidString
+        let command = "exec python3 -u -c \(shellQuote(OutputEventRelay.script)) \(shellQuote(host.socket)) \(shellQuote(id))"
+        let (stream, continuation) = AsyncThrowingStream<UInt64, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let operation = SSHOperation(host: host, credential: credential, input: Data(), command: command,
+                                     subscriptionID: id, onRevision: { continuation.yield($0) })
+        let task = Task {
+            do {
+                _ = try await operation.run()
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return OutputSubscription(revisions: stream, cancel: { task.cancel() })
+    }
+
     private func shellQuote(_ argument: String) -> String {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
@@ -198,6 +217,8 @@ private final class SSHOperation: @unchecked Sendable,
     private let input: Data
     private let command: String
     private let result: EventLoopPromise<Data>
+    private let subscriptionID: String?
+    private let onRevision: (@Sendable (UInt64) -> Void)?
     private let timeout: TimeAmount
     private var credential: SSHCredential?
     private var timer: Scheduled<Void>?
@@ -206,7 +227,10 @@ private final class SSHOperation: @unchecked Sendable,
     private var verifiedHostKey = false
     private var verificationError: SavedSSHError?
 
-    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String, timeout: TimeAmount = .seconds(20)) {
+    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String, timeout: TimeAmount = .seconds(20),
+         subscriptionID: String? = nil, onRevision: (@Sendable (UInt64) -> Void)? = nil) {
+        self.subscriptionID = subscriptionID
+        self.onRevision = onRevision
         self.host = host
         self.credential = credential
         self.input = input
@@ -269,6 +293,16 @@ private final class SSHOperation: @unchecked Sendable,
                     child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMapThrowing {
                         guard type == .session, self.verifiedHostKey, !self.finished else {
                             throw SavedSSHError.remoteFailure
+                        }
+                        if let id = self.subscriptionID, let observe = self.onRevision {
+                            try child.pipeline.syncOperations.addHandler(SSHOutputEvents(
+                                command: self.command, requestID: id, observed: { revision in
+                                    self.timer?.cancel()
+                                    self.timer = nil
+                                    observe(revision)
+                                }, failed: { self.finish(.failure($0)) }
+                            ))
+                            return
                         }
                         try child.pipeline.syncOperations.addHandler(SSHDiscoveryReply(
                             command: self.command, input: self.input, complete: self.finish
@@ -432,5 +466,68 @@ private final class SSHDiscoveryReply: ChannelDuplexHandler {
 
     func errorCaught(context: ChannelHandlerContext, error: any Error) {
         complete(.failure(SavedSSHError.remoteFailure))
+    }
+}
+
+private final class SSHOutputEvents: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+
+    private let command: String
+    private let observed: (UInt64) -> Void
+    private let failed: (any Error) -> Void
+    private var buffer = ByteBuffer()
+    private var decoder: OutputEventDecoder
+
+    init(command: String, requestID: String, observed: @escaping (UInt64) -> Void,
+         failed: @escaping (any Error) -> Void) {
+        self.command = command
+        self.observed = observed
+        self.failed = failed
+        decoder = OutputEventDecoder(requestID: requestID)
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        let channel = context.channel
+        channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
+            .whenFailure { [channel] _ in channel.close(promise: nil) }
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let incoming = unwrapInboundIn(data)
+        guard incoming.type == .channel, case .byteBuffer(var bytes) = incoming.data else { return }
+        buffer.writeBuffer(&bytes)
+        do {
+            while let size = buffer.getInteger(at: buffer.readerIndex, as: UInt32.self) {
+                guard (1...OutputEventDecoder.maximumPayload).contains(Int(size)) else {
+                    throw WireError.invalidFrame
+                }
+                guard buffer.readableBytes >= 4 + Int(size) else { break }
+                buffer.moveReaderIndex(forwardBy: 4)
+                guard let payload = buffer.readBytes(length: Int(size)) else { throw WireError.invalidFrame }
+                if let revision = try decoder.receive(Data(payload)) { observed(revision) }
+            }
+            buffer.discardReadBytes()
+        } catch {
+            failed(error)
+        }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if event is ChannelFailureEvent {
+            failed(SavedSSHError.remoteFailure)
+        } else if let channelEvent = event as? ChannelEvent, case .inputClosed = channelEvent {
+            failed(SavedSSHError.remoteFailure)
+        } else {
+            context.fireUserInboundEventTriggered(event)
+        }
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        failed(SavedSSHError.remoteFailure)
+        context.fireChannelInactive()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: any Error) {
+        failed(error)
     }
 }

@@ -107,15 +107,7 @@ struct RuwacClient: Sendable {
         let requestFrame = try ProtocolFrame.encode(JSONEncoder().encode(query))
         let replyFrame = try await transport.exchange(requestFrame)
         try Task.checkCancellation()
-        let payload = try ProtocolFrame.decode(replyFrame)
-        let reply: Reply<Result>
-        do {
-            reply = try JSONDecoder().decode(Reply<Result>.self, from: payload)
-        } catch {
-            throw WireError.invalidReply
-        }
-        guard reply.version == 0, reply.id == query.id else { throw WireError.invalidReply }
-        return try reply.outcome.get()
+        return try decodeReply(ProtocolFrame.decode(replyFrame), id: query.id)
     }
 
     func terminalJob(session: RuwacSession, pane: RuwacPane) async throws -> TerminalJob {
@@ -238,6 +230,17 @@ enum WireError: LocalizedError, Equatable {
         case .invalidReply: "The host reply did not match this RUWAC request."
         }
     }
+}
+
+func decodeReply<Value: Decodable>(_ payload: Data, id: String) throws -> Value {
+    let reply: Reply<Value>
+    do {
+        reply = try JSONDecoder().decode(Reply<Value>.self, from: payload)
+    } catch {
+        throw WireError.invalidReply
+    }
+    guard reply.version == 0, reply.id == id else { throw WireError.invalidReply }
+    return try reply.outcome.get()
 }
 
 private struct Reply<Value: Decodable>: Decodable {

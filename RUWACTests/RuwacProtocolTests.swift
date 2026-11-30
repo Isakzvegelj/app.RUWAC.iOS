@@ -3,6 +3,24 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
+    @Test func outputEventsRequireACorrelatedAcknowledgmentAndIncreasingRevisions() throws {
+        var decoder = OutputEventDecoder(requestID: "subscription")
+        let wrongAck = #"{"version":0,"id":"wrong","result":{"subscribed":true,"revision":4}}"#
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(wrongAck.utf8)) }
+        let unaccepted = #"{"version":0,"id":"subscription","result":{"subscribed":false,"revision":4}}"#
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(unaccepted.utf8)) }
+        let ack = #"{"version":0,"id":"subscription","result":{"subscribed":true,"revision":4}}"#
+        #expect(try decoder.receive(Data(ack.utf8)) == 4)
+        let duplicate = #"{"version":0,"event":"state.changed","revision":4}"#
+        #expect(try decoder.receive(Data(duplicate.utf8)) == nil)
+        let update = #"{"version":0,"event":"state.changed","revision":7}"#
+        #expect(try decoder.receive(Data(update.utf8)) == 7)
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(duplicate.utf8)) }
+        let incompatible = #"{"version":1,"event":"state.changed","revision":8}"#
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(incompatible.utf8)) }
+        #expect(decoder.revision == 7)
+    }
+
     @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
         let utf8 = Data("界".utf8)
         let frame = try ProtocolFrame.encode(utf8)
