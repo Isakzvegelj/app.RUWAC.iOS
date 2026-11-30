@@ -89,6 +89,9 @@ def verify(build_root):
                 if f"Suite {name} passed" not in result.stdout:
                     raise RuntimeError(f"Missing Swift Testing suite pass: {name}")
             audit = [json.loads(line) for line in (state / "audit.jsonl").read_text().splitlines()]
+            probes = {"pin-probe", "pin-password", "pin-device-key"}
+            if any(row.get("username") in probes for row in audit):
+                raise RuntimeError("The SSH fixture received credentials or a request before host-key approval")
             if not any(row["event"] == "publickey" and row.get("accepted") for row in audit):
                 raise RuntimeError("Missing authenticated SSH key exchange")
             print(f"Verified {len(passed)} Swift transport tests on loopback SSH.")
