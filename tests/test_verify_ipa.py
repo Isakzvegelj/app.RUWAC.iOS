@@ -1,10 +1,14 @@
 """Generated archive and profile inputs for the local IPA gate."""
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import plistlib
+import shutil
 import stat
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -67,6 +71,8 @@ class IPATests(unittest.TestCase):
             ({"MinimumOSVersion": "18.0"}, "deployment target"),
             ({"CFBundleSupportedPlatforms": ["iPhoneSimulator"]}, "device build"),
             ({"UIDeviceFamily": [1]}, "iPhone and iPad"),
+            ({"UIDeviceFamily": [True, 2]}, "iPhone and iPad"),
+            ({"UIDeviceFamily": [1, 2.0]}, "iPhone and iPad"),
             ({"DTSDKName": "iphoneos25.5"}, "device SDK"),
             ({"DTXcode": "2500"}, "Xcode version"),
             ({"NSMicrophoneUsageDescription": ""}, "permission text"),
@@ -156,7 +162,7 @@ class IPATests(unittest.TestCase):
             with self.assertRaisesRegex(verify.Rejected, "different source commit"):
                 verify.public_release_ref({"tag": tag, "source_commit": "b" * 40})
 
-    def test_tag_projection_binds_commit_lock_and_build_floor(self):
+    def make_tagged_project(self):
         (self.directory / "project.yml").write_text(
             "options:\n"
             "  deploymentTarget:\n"
@@ -179,6 +185,32 @@ class IPATests(unittest.TestCase):
         commit = git("rev-parse", "HEAD")
         for slot in (2, 4, 6, 8):
             git("tag", f"v0.2.14i{slot}")
+        return commit
+
+    def test_metadata_command_emits_a_receipt_only_for_a_matching_export(self):
+        commit = self.make_tagged_project()
+        script = self.directory / "ops/verify-ipa.py"
+        script.parent.mkdir()
+        shutil.copyfile(verify.__file__, script)
+        self.make_ipa()
+        arguments = [sys.executable, "-B", str(script), "--metadata-only", str(self.ipa),
+                     "--tag", "v0.2.14i2", "--source-commit", commit, "--previous-build", "3"]
+        receipt = json.loads(subprocess.check_output(arguments))
+        self.assertEqual(receipt["source_commit"], commit)
+        self.assertEqual(receipt["ipa_sha256"], hashlib.sha256(self.ipa.read_bytes()).hexdigest())
+        self.assertEqual(receipt["ipa_bytes"], self.ipa.stat().st_size)
+        self.assertEqual(receipt["scope"], "metadata-only")
+        self.assertEqual(receipt["signature"], "not checked")
+        self.make_ipa({"UIDeviceFamily": [True, 2]})
+        rejected = subprocess.run(arguments, capture_output=True, text=True)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertEqual(rejected.stdout, "")
+        self.assertIn("iPhone and iPad", rejected.stderr)
+
+    def test_tag_projection_binds_commit_lock_and_build_floor(self):
+        commit = self.make_tagged_project()
+        def git(*arguments):
+            return subprocess.check_output(["git", "-C", str(self.directory), *arguments]).decode().strip()
         with patch.object(verify, "ROOT", self.directory):
             for slot in (2, 4, 6, 8):
                 projection = verify.source_projection(f"v0.2.14i{slot}", commit, 3)
