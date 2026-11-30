@@ -4,6 +4,11 @@ struct TerminalOutput {
     struct Run: Equatable {
         var text: String
         let style: Style
+
+        var displayText: String {
+            guard style.hidden else { return text }
+            return String(text.map { $0 == "\n" || $0 == "\t" ? $0 : " " })
+        }
     }
 
     struct Style: Equatable {
@@ -131,7 +136,7 @@ struct TerminalOutput {
         }
         if !text.isEmpty { runs.append(Run(text: String(text), style: style)) }
         self.runs = runs
-        plainText = runs.map(\.text).joined()
+        plainText = runs.map(\.displayText).joined()
     }
 
     /// Returns nil for ordinary text and an empty string for consumed non-SGR controls.
@@ -200,7 +205,7 @@ struct TerminalOutput {
             var paper = style.background.map(Self.color) ?? background
             if style.inverse { swap(&ink, &paper) }
 
-            var segment = AttributedString(run.text)
+            var segment = AttributedString(run.displayText)
             segment.foregroundColor = style.hidden ? paper : ink.opacity(style.dim ? 0.65 : 1)
             if style.inverse || style.background != nil { segment.backgroundColor = paper }
             var font = Font.system(.body, design: .monospaced)

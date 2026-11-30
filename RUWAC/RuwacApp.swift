@@ -219,6 +219,7 @@ private struct SnapshotOutputView: View {
                         outputText
                             .font(.system(.body, design: .monospaced))
                             .textSelection(.enabled)
+                            .accessibilityLabel(Text(verbatim: output.plainText))
                             .accessibilityIdentifier(identifier)
                             .padding()
                         Color.clear.frame(height: 1).id("snapshot-end")

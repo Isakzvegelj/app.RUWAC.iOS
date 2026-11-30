@@ -10,6 +10,13 @@ struct TerminalOutputTests {
         #expect(TerminalOutput(" \n", format: .plain).speechExcerpt.isEmpty)
     }
 
+    @Test func concealedRunsStayMaskedInSelectableTextAndAccessibility() {
+        let output = TerminalOutput("A\u{1b}[8m界👩‍💻\t\nB\u{1b}[28mC", format: .ansi)
+        #expect(output.plainText == "A  \t\n C")
+        #expect(output.runs.map(\.displayText).joined() == output.plainText)
+        #expect(output.speechExcerpt == "AC")
+    }
+
     @Test func rendersNamedIndexedAndRGBColorsAndResets() {
         let output = TerminalOutput(
             "\u{1b}[0;1;92mPass\u{1b}[0;38;5;39;48;2;1;2;3m ž 界 é\u{1b}[m\n👩‍💻",
