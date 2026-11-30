@@ -109,7 +109,7 @@ struct SavedSSHTransport: RuwacTransport {
         }
         guard let rawKey = request.params.key, let key = TerminalKey(rawValue: rawKey),
               key.escapeSequence == nil, request.params == .init(pane: pane, key: rawKey) else { return false }
-        return suffix == "-key"
+        return suffix == "-key" || (suffix == "-enter" && key == .enter)
     }
 
     var command: String {

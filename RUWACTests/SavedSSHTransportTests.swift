@@ -148,9 +148,6 @@ final class SavedSSHTransportTests: XCTestCase {
         let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "interactive"),
             credential: .password(fixture.password), allowsTerminalInput: true))
         let target = try await client.terminalJob(session: session, pane: pane)
-        try await client.submit(.text(text), to: target, session: session, pane: pane)
-        let pasted = try await client.snapshot(of: pane)
-        XCTAssertTrue(pasted.text.contains("Enter receipts 0"))
         try await client.submit(.key(.shiftLeft), to: target, session: session, pane: pane)
         try await client.submit(.key(.enter), to: target, session: session, pane: pane)
         let snapshot = try await client.snapshot(of: pane)

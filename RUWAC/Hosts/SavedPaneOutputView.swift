@@ -100,7 +100,7 @@ struct SavedPaneOutputView: View {
 
     private var confirmationTitle: String {
         if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
-        return "Paste Text"
+        return "Paste and Send Enter"
     }
 
     private var outputStatus: LocalizedStringKey {
