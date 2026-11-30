@@ -59,6 +59,7 @@ class Fixture(paramiko.ServerInterface):
         self.audit = audit
         self.username = ""
         self.thread_fixtures = thread_fixtures
+        self.is_route_probe = False
         self.is_thread_command = False
         self.command_ready = threading.Event()
 
@@ -87,7 +88,10 @@ class Fixture(paramiko.ServerInterface):
     def check_channel_exec_request(self, channel, command):
         thread_fixture = self.thread_fixtures.get(self.username)
         self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
-        accepted = command == COMMAND or self.is_thread_command
+        route_probe = (br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else """
+                       + f"exec '{EXECUTABLE}' engine status --json; fi".encode())
+        self.is_route_probe = thread_fixture is not None and command == route_probe
+        accepted = command == COMMAND or self.is_thread_command or self.is_route_probe
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             self.command_ready.set()
@@ -225,7 +229,10 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
             body = incoming.read(LIMIT + 1)
         assert len(body) <= LIMIT
         threads = thread_fixtures.get(fixture.username)
-        if fixture.is_thread_command:
+        if fixture.is_route_probe:
+            assert not body
+            output, status = SOCKET.encode() + bytes(1), 0
+        elif fixture.is_thread_command:
             assert threads is not None and len(body) <= 16_384
             output, status = threads.run(body, audit), 0
             if fixture.username == "threads-loss" and json.loads(body)["action"] == "resume":

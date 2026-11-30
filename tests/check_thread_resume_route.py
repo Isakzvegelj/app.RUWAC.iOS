@@ -74,6 +74,8 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
     for provider in ("codex", "claude"):
         thread, = saved(provider, "list", query=provider.title() + " fixture")["threads"]
         reviewed = dict(thread_id=thread["id"], folder=thread["folder"], executable=str(binary), socket=route)
+        if "folder_identity" in thread:
+            reviewed["folder_identity"] = thread["folder_identity"]
         first = saved(provider, "resume", **reviewed)
         assert first["created"]
         pane, = rpc(route, "pane.list", {"session": first["session_id"]})

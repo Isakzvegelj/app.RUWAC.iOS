@@ -153,6 +153,25 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDirectThreadResumeDisplaysAndUsesResolvedDaemon() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "threads-ui", socket: "")
+        app.buttons["Saved Threads"].tap()
+        try signIn(app, password: fixture.password)
+        let row = app.buttons["saved-thread-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "/fixture/socket path")).firstMatch.exists)
+        alert.buttons["Resume Thread"].tap()
+        let output = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "snapshot-output", "Resumed fixture output"
+        )).firstMatch
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
     func testChangedHostKeyBlocksBeforeAuthentication() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(
@@ -167,11 +186,12 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
-    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String) throws -> XCUIApplication {
+    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String,
+                               socket: String = "/fixture/socket path") throws -> XCUIApplication {
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
             "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
-            "socket": "/fixture/socket path",
+            "socket": socket,
         ]
         let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])
         let app = XCUIApplication()
