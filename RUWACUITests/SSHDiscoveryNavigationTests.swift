@@ -128,8 +128,11 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let confirm = app.alerts.buttons["Resume Thread"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()
-        let output = app.staticTexts["snapshot-output"]
-        XCTAssertTrue(waitForLabel(output, containing: "Resumed fixture output"))
+        let output = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "snapshot-output", "Resumed fixture output"
+        )).firstMatch
+        XCTAssertTrue(app.navigationBars["Codex fixture thread"].waitForExistence(timeout: 12))
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 12))
         XCTAssertEqual(draft.value as? String, "keep this")
@@ -142,7 +145,8 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         claude.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.tap()
-        XCTAssertTrue(waitForLabel(output, containing: "Resumed fixture output"))
+        XCTAssertTrue(app.navigationBars["Claude fixture thread"].waitForExistence(timeout: 12))
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(draft.waitForExistence(timeout: 12))
         XCTAssertEqual(draft.value as? String, "keep this")
