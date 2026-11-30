@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 struct SavedPaneOutputView: View {
@@ -10,6 +11,8 @@ struct SavedPaneOutputView: View {
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
+    @State private var dictation = PaneDictation()
+    @State private var dictationNotice: String?
     @State private var draft = ""
     @State private var colors = true
     @State private var live = true
@@ -41,7 +44,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
+        dictation.phase == .idle && dictation.transcript.isEmpty && snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
     }
 
     var body: some View {
@@ -85,6 +88,13 @@ struct SavedPaneOutputView: View {
             guard let pending else { return }
             await deliver(pending)
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { dictation.suspend() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
+            dictation.handleInterruption($0)
+        }
+        .onDisappear { dictation.suspend() }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
         }
@@ -96,6 +106,47 @@ struct SavedPaneOutputView: View {
                 Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
             }
         }
+    }
+
+    @ViewBuilder
+    private var dictationControls: some View {
+        switch dictation.phase {
+        case .idle where dictation.transcript.isEmpty:
+            Button("Dictate", systemImage: "mic") {
+                dictationNotice = nil
+                Task { await dictation.start() }
+            }
+            .disabled(pending != nil || scenePhase != .active)
+        case .idle:
+            Button("Add to Draft", systemImage: "text.append") {
+                do {
+                    draft = try PaneSpeechText.append(dictation.transcript, to: draft)
+                    dictationNotice = nil
+                    dictation.discardTranscript()
+                } catch {
+                    dictationNotice = error.localizedDescription
+                }
+            }
+            Button("Discard Transcript", role: .destructive) { dictation.discardTranscript() }
+        case .authorizing:
+            ProgressView("Preparing Dictation…")
+            Button("Cancel Dictation") { dictation.cancel() }
+        case .recording:
+            Button("Stop Dictation", systemImage: "stop.circle") { dictation.stop() }
+        case .finishing:
+            ProgressView("Finishing Dictation…")
+            Button("Cancel Dictation") { dictation.cancel() }
+        }
+        if !dictation.transcript.isEmpty {
+            Text(verbatim: dictation.transcript)
+                .font(.callout)
+                .accessibilityLabel("Dictation transcript")
+                .accessibilityValue(dictation.transcript)
+        }
+        if let issue = dictation.issue {
+            Text(issue).font(.footnote).foregroundStyle(.secondary)
+        }
+        if let dictationNotice { Text(dictationNotice).font(.footnote) }
     }
 
     private var confirmationTitle: String {
@@ -123,7 +174,7 @@ struct SavedPaneOutputView: View {
                 Toggle("Auto-refresh output", isOn: $live)
                     .font(.footnote)
                     .onChange(of: live) { _, _ in refresh() }
-                if job?.acceptsInput == true || !draft.isEmpty {
+                if job?.acceptsInput == true || !draft.isEmpty || !dictation.transcript.isEmpty || dictation.phase != .idle {
                     TextField("Terminal input", text: $draft, axis: .vertical)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
@@ -131,6 +182,7 @@ struct SavedPaneOutputView: View {
                         .autocorrectionDisabled()
                         .disabled(pending != nil)
                         .accessibilityIdentifier("terminal-draft")
+                    dictationControls
                     HStack {
                         Button("Send to terminal") { propose(.text(draft)) }
                             .buttonStyle(.borderedProminent)
