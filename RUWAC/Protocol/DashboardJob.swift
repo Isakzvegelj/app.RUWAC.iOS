@@ -58,5 +58,12 @@ struct DashboardPage: Decodable {
 
 enum DashboardError: LocalizedError, Equatable {
     case inventoryChanged
-    var errorDescription: String? { "The pane inventory changed. Refresh the dashboard." }
+    case capacityExceeded
+
+    var errorDescription: String? {
+        switch self {
+        case .inventoryChanged: "The pane inventory changed during both reads. Refresh the dashboard."
+        case .capacityExceeded: "This dashboard supports up to \(DashboardPage.capacity) panes. Open a session to browse its panes."
+        }
+    }
 }

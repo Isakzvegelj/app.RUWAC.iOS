@@ -32,6 +32,20 @@ struct RuwacProtocolTests {
         }
     }
 
+    @Test func dashboardDiscardsStaleRowsAndRestartsAtZero() async throws {
+        let pages = ChangingDashboard()
+        let rows = try await RuwacClient(transport: pages).dashboardJobs()
+        #expect(await pages.offsets == [0, 1, 0])
+        #expect(rows.map(\.sessionName) == ["Replacement"])
+    }
+
+    @Test func dashboardExplainsWhenInventoryExceedsCapacity() async {
+        let client = RuwacClient(transport: ReplyStub { _ in
+            #"{"version":0,"id":"REQUEST","result":{"jobs":[],"total":129,"offset":0,"membership":"large"}}"#
+        })
+        await #expect(throws: DashboardError.capacityExceeded) { try await client.dashboardJobs() }
+    }
+
     @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
         let utf8 = Data("界".utf8)
         let frame = try ProtocolFrame.encode(utf8)
@@ -134,6 +148,26 @@ struct RuwacProtocolTests {
                 try await client.snapshot(of: pane, format: .ansi)
             }
         }
+    }
+}
+
+private actor ChangingDashboard: RuwacTransport {
+    private(set) var offsets: [Int] = []
+
+    func exchange(_ request: Data) throws -> Data {
+        let query = try JSONDecoder().decode(RuwacRequest.self, from: ProtocolFrame.decode(request))
+        let offset = try #require(query.params.offset)
+        offsets.append(offset)
+        let first = offsets.count == 1
+        let suffix = String(repeating: first ? "1" : "2", count: 32)
+        let page = #"""
+        {"version":0,"id":"\#(query.id)","result":{"jobs":[{"pane":"pane_\#(suffix)",
+        "window":"window_\#(suffix)","session":"session_\#(suffix)","window_name":"Build",
+        "session_name":"\#(first ? "Removed" : "Replacement")","pane_ended":false}],
+        "total":\#(first ? 2 : 1),"offset":\#(offset),"next_offset":\#(first ? "1" : "null"),
+        "membership":"\#(first ? "before" : "after")"}}
+        """#
+        return try ProtocolFrame.encode(Data(page.utf8))
     }
 }
 

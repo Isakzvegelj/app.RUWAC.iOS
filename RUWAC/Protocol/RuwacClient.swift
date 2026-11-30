@@ -77,27 +77,39 @@ struct RuwacClient: Sendable {
     }
 
     func dashboardJobs() async throws -> [DashboardJob] {
+        do {
+            return try await readDashboardInventory()
+        } catch DashboardError.inventoryChanged {
+            try Task.checkCancellation()
+            return try await readDashboardInventory()
+        }
+    }
+
+    private func readDashboardInventory() async throws -> [DashboardJob] {
         var rows: [DashboardJob] = []
         var membership: String?
         var total: Int?
         while rows.count < DashboardPage.capacity {
             let page: DashboardPage = try await request(.jobs, .init(offset: rows.count, limit: DashboardPage.size))
-            guard page.offset == rows.count, (0...DashboardPage.capacity).contains(page.total),
+            guard page.total <= DashboardPage.capacity else { throw DashboardError.capacityExceeded }
+            guard page.offset == rows.count, page.total >= 0,
                   page.jobs.count <= DashboardPage.size, !page.membership.isEmpty,
-                  membership == nil || membership == page.membership, total == nil || total == page.total,
-                  page.jobs.allSatisfy(\.validRoute) else { throw DashboardError.inventoryChanged }
+                  page.jobs.allSatisfy(\.validRoute) else { throw WireError.invalidReply }
+            guard membership == nil || membership == page.membership, total == nil || total == page.total else {
+                throw DashboardError.inventoryChanged
+            }
             membership = page.membership
             total = page.total
             rows.append(contentsOf: page.jobs)
             guard rows.count <= page.total, Set(rows.map(\.pane)).count == rows.count else {
-                throw DashboardError.inventoryChanged
+                throw WireError.invalidReply
             }
             if page.nextOffset == nil, rows.count == page.total { return rows }
             guard !page.jobs.isEmpty, page.nextOffset == rows.count, rows.count < page.total else {
-                throw DashboardError.inventoryChanged
+                throw WireError.invalidReply
             }
         }
-        throw DashboardError.inventoryChanged
+        throw WireError.invalidReply
     }
 
     func snapshot(
