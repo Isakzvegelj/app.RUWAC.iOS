@@ -6,6 +6,7 @@ struct SavedPaneOutputView: View {
     let session: RuwacSession
     let terminal: TerminalSelection
 
+    @Environment(PaneTranscripts.self) private var paneTranscripts
     @Environment(\.scenePhase) private var scenePhase
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
@@ -94,7 +95,12 @@ struct SavedPaneOutputView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
             dictation.handleInterruption($0)
         }
-        .onDisappear { dictation.suspend() }
+        .onDisappear {
+            dictation.suspend()
+            if let identity {
+                paneTranscripts.save(dictation.transcript, host: host, job: identity)
+            }
+        }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
         }
@@ -252,6 +258,9 @@ struct SavedPaneOutputView: View {
                     try Task.checkCancellation()
                     if let identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
+                        if identity == nil {
+                            dictation = PaneDictation(transcript: paneTranscripts.transcript(host: host, job: current))
+                        }
                         identity = current
                         job = current
                     }

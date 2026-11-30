@@ -19,6 +19,7 @@ struct HostsView: View {
         }
     }
 
+    @State private var paneTranscripts = PaneTranscripts()
     let catalog: HostCatalog
     @State private var selection: Selection?
     @State private var sheet: Sheet?
@@ -86,6 +87,7 @@ struct HostsView: View {
             .id(savedHost)
             .id(selection)
         }
+        .environment(paneTranscripts)
         .navigationSplitViewStyle(.balanced)
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json, .plainText, .data]) { result in
             switch result {

@@ -14,7 +14,46 @@ enum PaneSpeechText {
         guard TerminalInput.bracketed(result) != nil else { throw TerminalInputError.invalidDraft }
         return result
     }
+}
 
+/// Each window keeps its own unaccepted transcripts in memory.
+@MainActor
+@Observable
+final class PaneTranscripts {
+    private struct Key: Hashable {
+        let host: SavedHost
+        let socketBytes: Data
+        let executableBytes: Data
+        let session: String
+        let window: String
+        let pane: String
+        let pid: Int
+        let started: UInt64
+
+        init?(host: SavedHost, job: TerminalJob) {
+            guard let pid = job.pid, let started = job.started, job.acceptsInput else { return nil }
+            self.host = host
+            socketBytes = Data(host.socket.utf8)
+            executableBytes = Data(host.executable.utf8)
+            session = job.session
+            window = job.window
+            pane = job.pane
+            self.pid = pid
+            self.started = started
+        }
+    }
+
+    private var values: [Key: String] = [:]
+
+    func save(_ transcript: String, host: SavedHost, job: TerminalJob) {
+        guard let key = Key(host: host, job: job) else { return }
+        values[key] = transcript.isEmpty ? nil : transcript
+    }
+
+    func transcript(host: SavedHost, job: TerminalJob) -> String {
+        guard let key = Key(host: host, job: job) else { return "" }
+        return values[key] ?? ""
+    }
 }
 
 @MainActor
