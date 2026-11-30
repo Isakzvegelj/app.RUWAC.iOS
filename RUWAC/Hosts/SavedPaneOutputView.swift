@@ -105,18 +105,19 @@ struct SavedPaneOutputView: View {
         .sheet(isPresented: $showingThreads) {
             SavedThreadsView(host: host, initialCredential: credential)
         }
-        .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
+        .confirmationDialog(reviewTitle, isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
-                if let folder = foreground.cwd {
-                    Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))\n\(folder)")
-                } else {
-                    Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
-                }
+                Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
             }
         }
+    }
+
+    private var reviewTitle: String {
+        if let folder = proposed?.target.foreground?.cwd { return "Send to this terminal?\n" + folder }
+        return "Send to this terminal?"
     }
 
     private var confirmationTitle: String {

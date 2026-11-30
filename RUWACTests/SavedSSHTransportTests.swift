@@ -118,6 +118,24 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
+    func testReviewedFolderChangeStopsStandaloneEnter() async throws {
+        let fixture = try Fixture.read()
+        let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "changed-folder"),
+            credential: .password(fixture.password), allowsTerminalInput: true))
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
+        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
+                             window: "window_" + String(repeating: "1", count: 32), ended: false)
+        let target = try await client.terminalJob(session: session, pane: pane)
+        do {
+            try await client.submit(.key(.enter), to: target, session: session, pane: pane)
+            XCTFail("Enter reached a changed working folder")
+        } catch let error as TerminalInputError {
+            XCTAssertEqual(error, .targetChanged)
+        }
+        let output = try await client.snapshot(of: pane)
+        XCTAssertTrue(output.text.contains("Enter receipts 0"))
+    }
+
     func testReviewedForegroundDistinguishesLinuxSpellingAndMissingMetadata() throws {
         typealias Foreground = TerminalJob.Foreground
         let reviewed = Foreground(pid: 8, command: "Café", cwd: "/tmp/Café")
@@ -142,7 +160,6 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertNil(TerminalInput.bracketed(String(repeating: "é", count: 16_385)))
         for (username, expected) in [
             ("changed-target", TerminalInputError.targetChanged),
-            ("changed-folder", .targetChanged),
             ("lost-paste", .deliveryUncertain),
         ] {
             let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),

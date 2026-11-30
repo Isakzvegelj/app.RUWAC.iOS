@@ -107,11 +107,10 @@ class Terminal:
                 assert operation is None and params == {"pane": RUNNING_PANE}
                 count = self.jobs.get(username, 0) + 1
                 self.jobs[username] = count
-                folder = ("/fixture/Café" if count % 2 else "/fixture/Cafe\u0301") if username == "changed-folder" else None
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
-                                       "command": "fixture-shell", "cwd": folder}}
+                                       "command": "fixture-shell"}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])
@@ -158,7 +157,12 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             assert method == "job.query"
             return {"version": 0, "id": query["id"],
                     "error": {"code": "METHOD_NOT_FOUND", "message": "legacy fixture"}}, 1
-        return {"version": 0, "id": query["id"], "result": terminal.request(method, params, username, operation)}, 0
+        result = terminal.request(method, params, username, operation)
+        if username == "changed-folder" and method == "job.query":
+            with terminal.lock:
+                count = terminal.jobs[username]
+            result["foreground"]["cwd"] = "/fixture/Café" if count == 1 else "/fixture/Cafe\u0301"
+        return {"version": 0, "id": query["id"], "result": result}, 0
 
     assert set(query) == {"id", "version", "method", "params"}
     assert type(query["version"]) is int and query["version"] == 0
