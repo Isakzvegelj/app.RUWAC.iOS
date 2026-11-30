@@ -5,6 +5,7 @@ Usage: python3 tests/check_swift_client_pty.py /path/to/ruwac [--frontend /path/
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -69,7 +70,6 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--frontend", default="swift-frontend")
     args = parser.parse_args()
-    import shutil
     compiler = shutil.which(args.frontend)
     if compiler is None:
         parser.error("Provide a Swift 6 frontend with --frontend")
