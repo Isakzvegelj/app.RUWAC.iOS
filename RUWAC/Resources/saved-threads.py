@@ -306,7 +306,14 @@ def launch_lock(provider, identity):
         raise Refusal("BUSY")
     dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fd = os.open(name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
+        try:
+            flags = os.O_RDWR | os.O_NOFOLLOW
+            try:
+                fd = os.open(name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
+            except FileExistsError:
+                fd = os.open(name, flags, dir_fd=dir_fd)
+        except FileNotFoundError:
+            raise Refusal("BUSY") from None
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
