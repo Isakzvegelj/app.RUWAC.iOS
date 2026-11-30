@@ -1,0 +1,215 @@
+import Foundation
+
+protocol RuwacTransport: Sendable {
+    /// Exchanges one complete protocol v0 frame, including its length prefix.
+    func exchange(_ request: Data) async throws -> Data
+}
+
+enum DemoHost: String, CaseIterable, Identifiable {
+    case workbench, empty, unavailable
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .workbench: "Workbench"
+        case .empty: "Empty host"
+        case .unavailable: "Unavailable host"
+        }
+    }
+}
+
+struct RuwacSession: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+}
+
+struct RuwacWindow: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let panes: [String]
+}
+
+struct RuwacPane: Decodable, Identifiable, Hashable {
+    let id: String
+    let window: String
+    let ended: Bool
+}
+
+struct PaneSnapshot: Decodable {
+    let pane: String
+    let text: String
+    let ended: Bool
+    let buffer: String?
+    let format: CaptureFormat?
+}
+
+enum CaptureFormat: String, Codable {
+    case plain, ansi
+}
+
+struct RuwacClient: Sendable {
+    let transport: any RuwacTransport
+
+    func sessions() async throws -> [RuwacSession] {
+        let rows: [RuwacSession] = try await request(.sessions)
+        guard Set(rows.map(\.id)).count == rows.count else { throw WireError.invalidReply }
+        return rows
+    }
+
+    func inventory(in session: RuwacSession) async throws -> [SessionWindow] {
+        let parameters = ReadRequest.Parameters(session: session.id)
+        let windows: [RuwacWindow] = try await request(.windows, parameters)
+        let panes: [RuwacPane] = try await request(.panes, parameters)
+        let panesByID = Dictionary(grouping: panes, by: \.id)
+        guard Set(windows.map(\.id)).count == windows.count,
+              panesByID.values.allSatisfy({ $0.count == 1 }),
+              windows.allSatisfy({ Set($0.panes).count == $0.panes.count }) else {
+            throw WireError.invalidReply
+        }
+        return windows.compactMap { window in
+            let members = window.panes.compactMap { id -> RuwacPane? in
+                guard let pane = panesByID[id]?.first, pane.window == window.id else { return nil }
+                return pane
+            }
+            return members.isEmpty ? nil : SessionWindow(id: window.id, name: window.name, panes: members)
+        }
+    }
+
+    func snapshot(
+        of pane: RuwacPane, format: CaptureFormat = .plain
+    ) async throws -> PaneSnapshot {
+        var parameters = ReadRequest.Parameters(
+            pane: pane.id, lines: 200, buffer: "active", format: format == .ansi ? .ansi : nil
+        )
+        let snapshot: PaneSnapshot
+        do {
+            snapshot = try await request(.capture, parameters)
+        } catch let error as RPCError where format == .ansi && error.code == "INVALID_PARAMS" {
+            // Older engines may reject the format selector. Retry only the same read without it.
+            parameters.format = nil
+            snapshot = try await request(.capture, parameters)
+        }
+        guard snapshot.pane == pane.id,
+              snapshot.buffer == nil || snapshot.buffer == "active",
+              parameters.format == .ansi || snapshot.format != .ansi else {
+            throw WireError.invalidReply
+        }
+        return snapshot
+    }
+
+    private func request<Result: Decodable>(
+        _ method: ReadRequest.Method, _ params: ReadRequest.Parameters = .init()
+    ) async throws -> Result {
+        try Task.checkCancellation()
+        let query = ReadRequest(version: 0, id: UUID().uuidString, method: method, params: params)
+        let requestFrame = try ProtocolFrame.encode(JSONEncoder().encode(query))
+        let replyFrame = try await transport.exchange(requestFrame)
+        try Task.checkCancellation()
+        let payload = try ProtocolFrame.decode(replyFrame)
+        let reply: Reply<Result>
+        do {
+            reply = try JSONDecoder().decode(Reply<Result>.self, from: payload)
+        } catch {
+            throw WireError.invalidReply
+        }
+        guard reply.version == 0, reply.id == query.id else { throw WireError.invalidReply }
+        return try reply.outcome.get()
+    }
+}
+
+struct SessionWindow: Identifiable {
+    let id: String
+    let name: String
+    let panes: [RuwacPane]
+}
+
+struct ReadRequest: Codable {
+    enum Method: String, Codable {
+        case sessions = "session.list"
+        case windows = "window.list"
+        case panes = "pane.list"
+        case capture = "pane.capture"
+    }
+
+    struct Parameters: Codable, Equatable {
+        var session: String? = nil
+        var pane: String? = nil
+        var lines: Int? = nil
+        var buffer: String? = nil
+        var format: CaptureFormat? = nil
+    }
+
+    let version: Int
+    let id: String
+    let method: Method
+    let params: Parameters
+}
+
+struct RPCError: LocalizedError, Codable, Equatable {
+    let code: String
+    let message: String
+
+    var errorDescription: String? {
+        switch code {
+        case "STALE_ID": "This session or pane is no longer available. Go back and refresh the list."
+        case "VERSION": "This host uses an incompatible RUWAC protocol version."
+        case "LIMIT": "The host returned too much data for this request."
+        default: "The host could not complete this request."
+        }
+    }
+}
+
+enum WireError: LocalizedError, Equatable {
+    case invalidFrame, invalidReply
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidFrame: "The host returned an invalid or incomplete message."
+        case .invalidReply: "The host reply did not match this RUWAC request."
+        }
+    }
+}
+
+private struct Reply<Value: Decodable>: Decodable {
+    let version: Int
+    let id: String
+    let outcome: Result<Value, RPCError>
+
+    enum CodingKeys: String, CodingKey { case version, id, result, error }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        version = try fields.decode(Int.self, forKey: .version)
+        id = try fields.decode(String.self, forKey: .id)
+        switch (fields.contains(.result), fields.contains(.error)) {
+        case (true, false): outcome = .success(try fields.decode(Value.self, forKey: .result))
+        case (false, true): outcome = .failure(try fields.decode(RPCError.self, forKey: .error))
+        default: throw WireError.invalidReply
+        }
+    }
+}
+
+enum ProtocolFrame {
+    static let maximumPayload = 1_048_576
+    private static let headerSize = 4
+
+    static func encode(_ payload: Data) throws -> Data {
+        guard (1...maximumPayload).contains(payload.count) else { throw WireError.invalidFrame }
+        var length = UInt32(payload.count).bigEndian
+        var frame = withUnsafeBytes(of: &length) { Data($0) }
+        frame.append(payload)
+        return frame
+    }
+
+    static func decode(_ frame: Data) throws -> Data {
+        guard frame.count >= headerSize else { throw WireError.invalidFrame }
+        let length = frame.prefix(headerSize).reduce(0) { ($0 << 8) | Int($1) }
+        guard (1...maximumPayload).contains(length), frame.count - headerSize == length else {
+            throw WireError.invalidFrame
+        }
+        let payload = Data(frame.dropFirst(headerSize))
+        guard String(data: payload, encoding: .utf8) != nil else { throw WireError.invalidFrame }
+        return payload
+    }
+}

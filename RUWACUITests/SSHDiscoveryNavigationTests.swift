@@ -1,0 +1,99 @@
+import XCTest
+
+final class SSHDiscoveryNavigationTests: XCTestCase {
+    @MainActor
+    func testFirstUseVerifiesThenDiscoversSessionWindowsAndPanes() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "fixture")
+        let discover = app.buttons["Discover Sessions"]
+        XCTAssertTrue(discover.waitForExistence(timeout: 8))
+        discover.tap()
+        let fingerprint = app.staticTexts["ssh-fingerprint"]
+        XCTAssertTrue(fingerprint.waitForExistence(timeout: 12))
+        XCTAssertEqual(fingerprint.label, fixture.fingerprint)
+        let approve = app.buttons["Save Fingerprint"]
+        XCTAssertFalse(approve.isEnabled)
+        let toggle = app.switches["ssh-fingerprint-confirmation"]
+        let control = toggle.switches.firstMatch
+        if control.exists { control.tap() } else { toggle.tap() }
+        XCTAssertTrue(approve.isEnabled)
+        approve.tap()
+
+        XCTAssertTrue(discover.waitForExistence(timeout: 8))
+        discover.tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(app.staticTexts["SSH build window"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["SSH shell window"].exists)
+        let ended = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "1", count: 32)).firstMatch
+        XCTAssertTrue(ended.exists)
+        XCTAssertTrue(ended.label.contains("Ended") || (ended.value as? String) == "Ended")
+        XCTAssertTrue(app.buttons["Refresh Inventory"].exists)
+        XCTAssertFalse(app.staticTexts["snapshot-output"].exists)
+    }
+
+    @MainActor
+    func testChangedHostKeyBlocksBeforeAuthentication() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(
+            fixture: fixture, fingerprint: "SHA256:" + String(repeating: "A", count: 43), username: "wrong-pin"
+        )
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let refusal = app.staticTexts["ssh-discovery-error"]
+        XCTAssertTrue(refusal.waitForExistence(timeout: 12))
+        XCTAssertTrue(refusal.label.contains("no longer matches"))
+        XCTAssertFalse(app.staticTexts["SSH fixture session"].exists)
+    }
+
+    @MainActor
+    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String) throws -> XCUIApplication {
+        let host: [String: Any] = [
+            "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
+            "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
+            "socket": "/fixture/socket path",
+        ]
+        let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])
+        let app = XCUIApplication()
+        app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
+        app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
+        app.launch()
+        app.buttons["Import JSON"].tap()
+        let commit = app.buttons["Import Hosts"]
+        XCTAssertTrue(commit.waitForExistence(timeout: 8))
+        commit.tap()
+        let saved = app.staticTexts["SSH fixture host"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        saved.tap()
+        return app
+    }
+
+    @MainActor
+    private func signIn(_ app: XCUIApplication, password: String) throws {
+        let field = app.secureTextFields["ssh-password"]
+        guard field.waitForExistence(timeout: 8) else {
+            XCTFail("SSH password prompt did not appear")
+            throw NSError(domain: "Fixture", code: 1)
+        }
+        field.tap()
+        field.typeText(password)
+        app.buttons["Sign In"].tap()
+    }
+
+    private struct Fixture: Decodable {
+        let port: Int
+        let fingerprint: String
+        let password: String
+
+        static func read() throws -> Self {
+            guard let raw = ProcessInfo.processInfo.environment["RUWAC_SSH_FIXTURE"] else {
+                throw XCTSkip("Start the isolated SSH fixture to run the saved host acceptance tests.")
+            }
+            return try JSONDecoder().decode(Self.self, from: Data(raw.utf8))
+        }
+    }
+}

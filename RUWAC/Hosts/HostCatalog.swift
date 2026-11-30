@@ -1,0 +1,113 @@
+import Foundation
+import Observation
+
+struct HostImportReview: Identifiable {
+    let id = UUID()
+    let original: [SavedHost]
+    let plan: HostImportPlan
+}
+
+@MainActor
+@Observable
+final class HostCatalog {
+    private static let maximumBytes = 4 * 1024 * 1024
+
+    private let file: URL
+    private(set) var hosts: [SavedHost] = []
+    private(set) var loadIssue: String?
+
+    static var applicationFile: URL {
+        #if DEBUG
+        if let token = ProcessInfo.processInfo.environment["RUWAC_UI_TEST_CATALOG"], let uuid = UUID(uuidString: token) {
+            return URL.temporaryDirectory
+                .appending(path: "host-catalog-tests/\(uuid.uuidString)/Hosts.json")
+        }
+        #endif
+        return URL.applicationSupportDirectory.appending(path: "RUWAC/Hosts.json")
+    }
+
+    init(file: URL) {
+        self.file = file
+        reload()
+    }
+
+    func reload() {
+        do {
+            let data = try readBoundedFile(file, limit: Self.maximumBytes)
+            guard data.count <= Self.maximumBytes else {
+                throw HostCatalogError.message("The host catalog exceeds the storage limit.")
+            }
+            let saved = try JSONDecoder().decode([SavedHost].self, from: data)
+            guard Set(saved.map(\.id)).count == saved.count, saved.allSatisfy({ !$0.id.isEmpty }) else {
+                throw HostCatalogError.message("The host catalog has invalid or duplicate IDs.")
+            }
+            for host in saved { try host.validate() }
+            hosts = saved
+            loadIssue = nil
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            hosts = []
+            loadIssue = nil
+        } catch {
+            loadIssue = "Couldn’t open the saved host catalog."
+        }
+    }
+
+    func add(_ host: SavedHost) throws {
+        try requireAvailable()
+        try host.validate()
+        guard !hosts.contains(where: { $0.id == host.id }) else {
+            throw HostCatalogError.message("A host with this ID is already saved.")
+        }
+        try persist(hosts + [host])
+    }
+
+    func review(_ incoming: [SavedHost]) throws -> HostImportReview {
+        try requireAvailable()
+        return HostImportReview(original: hosts, plan: try HostImportPlan(incoming: incoming, existing: hosts))
+    }
+
+    func confirmFingerprint(_ fingerprint: String, for reviewed: SavedHost) throws {
+        try requireAvailable()
+        guard reviewed.fingerprint.isEmpty, let index = hosts.firstIndex(of: reviewed) else {
+            throw HostCatalogError.message("Saved host details changed. Review its fingerprint again.")
+        }
+        var updated = hosts
+        updated[index].fingerprint = fingerprint
+        try updated[index].validate(requireUsername: true)
+        guard !fingerprint.isEmpty else {
+            throw HostCatalogError.message("The SSH fingerprint is missing.")
+        }
+        try persist(updated)
+    }
+
+    func commit(_ review: HostImportReview, approveCorrections: Bool) throws {
+        try requireAvailable()
+        guard review.original == hosts else {
+            throw HostCatalogError.message("Saved hosts changed during review. Choose the JSON file again.")
+        }
+        let merged = try review.plan.applying(to: hosts, approveCorrections: approveCorrections)
+        if merged != hosts { try persist(merged) }
+    }
+
+    private func requireAvailable() throws {
+        if let loadIssue { throw HostCatalogError.message(loadIssue) }
+    }
+
+    private func persist(_ updated: [SavedHost]) throws {
+        let data = try JSONEncoder().encode(updated)
+        guard data.count <= Self.maximumBytes else {
+            throw HostCatalogError.message("Saved hosts exceed the storage limit.")
+        }
+        do {
+            var directory = file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+        } catch {
+            throw HostCatalogError.message("Couldn’t save hosts on this device.")
+        }
+        hosts = updated
+    }
+}

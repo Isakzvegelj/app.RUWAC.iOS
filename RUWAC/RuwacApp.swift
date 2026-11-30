@@ -1,0 +1,263 @@
+import SwiftUI
+
+@main
+struct RuwacApp: App {
+    @State private var catalog = HostCatalog(file: HostCatalog.applicationFile)
+
+    var body: some Scene {
+        WindowGroup {
+            HostsView(catalog: catalog)
+        }
+    }
+}
+
+struct DemoHostView: View {
+    let host: DemoHost
+
+    var body: some View {
+        let client = RuwacClient(transport: FixtureTransport(host: host))
+        SessionsView(host: host, client: client)
+            .navigationDestination(for: RuwacSession.self) { session in
+                WindowsView(session: session, client: client)
+            }
+            .navigationDestination(for: TerminalSelection.self) { terminal in
+                SnapshotView(terminal: terminal, client: client)
+            }
+    }
+}
+
+private struct SessionsView: View {
+    let host: DemoHost
+    let client: RuwacClient
+
+    var body: some View {
+        RemoteContent(loading: "Connecting to demo host…", failure: "Connection Failed") {
+            try await client.sessions()
+        } content: { sessions, refresh in
+            List {
+                Section {
+                    Label("Connected to demo host", systemImage: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                if sessions.isEmpty {
+                    ContentUnavailableView("No Sessions", systemImage: "terminal")
+                } else {
+                    Section("Sessions") {
+                        ForEach(sessions) { session in
+                            NavigationLink(value: session) {
+                                Label(session.name, systemImage: "rectangle.stack")
+                            }
+                        }
+                    }
+                }
+            }
+            .toolbar { refreshButton(refresh) }
+        }
+        .navigationTitle(host.title)
+    }
+}
+
+private struct TerminalSelection: Hashable {
+    let pane: RuwacPane
+    let title: String
+}
+
+private struct WindowsView: View {
+    let session: RuwacSession
+    let client: RuwacClient
+
+    var body: some View {
+        RemoteContent(loading: "Loading terminals…", failure: "Couldn't Load Terminals") {
+            try await client.inventory(in: session)
+        } content: { windows, refresh in
+            List {
+                if windows.isEmpty {
+                    ContentUnavailableView("No Terminals", systemImage: "terminal")
+                }
+                ForEach(windows) { window in
+                    Section(window.name) {
+                        ForEach(Array(window.panes.enumerated()), id: \.element.id) { index, pane in
+                            let name = window.panes.count == 1 ? "Terminal" : "Pane \(index + 1)"
+                            let title = window.panes.count == 1 ? window.name : "\(window.name) · \(name)"
+                            NavigationLink(value: TerminalSelection(pane: pane, title: title)) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(name)
+                                    Text(pane.ended ? "Ended · saved output" : "Running in demo")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .toolbar { refreshButton(refresh) }
+        }
+        .navigationTitle(session.name)
+    }
+}
+
+private struct SnapshotView: View {
+    let terminal: TerminalSelection
+    let client: RuwacClient
+    @State private var colors = true
+    @State private var fullscreen = false
+
+    var body: some View {
+        RemoteContent(loading: "Loading snapshot…", failure: "Couldn't Load Snapshot") {
+            let snapshot = try await client.snapshot(of: terminal.pane, format: .ansi)
+            return (ended: snapshot.ended, output: TerminalOutput(snapshot.text, format: snapshot.format))
+        } content: { capture, refresh in
+            VStack(alignment: .leading, spacing: 0) {
+                Label(capture.ended ? "Saved output · Read-only" : "Demo snapshot · Read-only", systemImage: "terminal")
+                    .font(.subheadline)
+                    .padding()
+                Divider()
+                SnapshotOutputView(output: capture.output, colors: colors, identifier: "snapshot-output")
+            }
+            .accessibilityHidden(fullscreen)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    refreshButton(refresh)
+                    Button {
+                        fullscreen = true
+                    } label: {
+                        Label("Fullscreen terminal", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    Menu {
+                        colorButton
+                    } label: {
+                        Label("Terminal options", systemImage: "ellipsis.circle")
+                    }
+                }
+            }
+            .fullScreenCover(isPresented: $fullscreen) {
+                NavigationStack {
+                    SnapshotOutputView(output: capture.output, colors: colors, identifier: "fullscreen-snapshot-output")
+                        .navigationTitle(terminal.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Exit fullscreen") { fullscreen = false }
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Menu {
+                                    colorButton
+                                } label: {
+                                    Label("Terminal options", systemImage: "ellipsis.circle")
+                                }
+                                .accessibilityIdentifier("fullscreen-terminal-options")
+                            }
+                        }
+                }
+            }
+        }
+        .navigationTitle(terminal.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var colorButton: some View {
+        Button(colors ? "Turn terminal colors off" : "Turn terminal colors on") {
+            colors.toggle()
+        }
+    }
+}
+
+private struct SnapshotOutputView: View {
+    let output: TerminalOutput
+    let colors: Bool
+    let identifier: String
+
+    var body: some View {
+        if output.plainText.isEmpty {
+            ContentUnavailableView("No Output", systemImage: "text.alignleft")
+        } else {
+            ScrollView([.vertical, .horizontal]) {
+                outputText
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier(identifier)
+                    .padding()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(uiColor: .systemBackground))
+        }
+    }
+
+    private var outputText: Text {
+        if colors {
+            Text(output.attributedText(foreground: Color(uiColor: .label), background: Color(uiColor: .systemBackground)))
+        } else {
+            Text(verbatim: output.plainText)
+        }
+    }
+}
+
+@MainActor
+private func refreshButton(_ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Label("Refresh", systemImage: "arrow.clockwise")
+    }
+}
+
+private struct RemoteContent<Value, Content: View>: View {
+    private enum Phase {
+        case loading, loaded(Value), failed(String)
+    }
+
+    let loading: LocalizedStringKey
+    let failure: LocalizedStringKey
+    let load: @MainActor () async throws -> Value
+    let content: (Value, @escaping () -> Void) -> Content
+    @State private var phase = Phase.loading
+    @State private var attempt = 0
+
+    init(
+        loading: LocalizedStringKey,
+        failure: LocalizedStringKey,
+        load: @escaping @MainActor () async throws -> Value,
+        @ViewBuilder content: @escaping (Value, @escaping () -> Void) -> Content
+    ) {
+        self.loading = loading
+        self.failure = failure
+        self.load = load
+        self.content = content
+    }
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading:
+                ProgressView(loading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .loaded(let value):
+                content(value, reload)
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label(failure, systemImage: "exclamationmark.circle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Retry", action: reload)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .task(id: attempt) {
+            do {
+                let value = try await load()
+                try Task.checkCancellation()
+                phase = .loaded(value)
+            } catch {
+                if !Task.isCancelled {
+                    phase = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func reload() {
+        phase = .loading
+        attempt += 1
+    }
+}

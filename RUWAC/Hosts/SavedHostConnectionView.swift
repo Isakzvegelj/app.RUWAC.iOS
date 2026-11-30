@@ -1,0 +1,216 @@
+import NIOSSH
+import SwiftUI
+
+struct SavedHostConnectionView: View {
+    private struct Request: Identifiable {
+        let id = UUID()
+        let credential: SSHCredential?
+    }
+
+    private enum Sheet: Identifiable {
+        case password, fingerprint(String), publicKey(String)
+
+        var id: Int {
+            switch self {
+            case .password: 0
+            case .fingerprint: 1
+            case .publicKey: 2
+            }
+        }
+    }
+
+    let host: SavedHost
+    let catalog: HostCatalog
+    @State private var request: Request?
+    @State private var sheet: Sheet?
+    @State private var sessions: [RuwacSession]?
+    @State private var failure: String?
+
+    var body: some View {
+        Form {
+            Section("Sessions") {
+                if request != nil {
+                    ProgressView(host.fingerprint.isEmpty ? "Checking Host Key…" : "Discovering Sessions…")
+                    Button("Cancel Discovery") { request = nil }
+                } else {
+                    Button(sessions == nil ? "Discover Sessions" : "Refresh Sessions", action: discover)
+                        .disabled(host.username.isEmpty)
+                }
+                if host.username.isEmpty {
+                    Text("Set an SSH username to discover sessions.")
+                        .foregroundStyle(.secondary)
+                }
+                if let failure {
+                    Text(failure)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("ssh-discovery-error")
+                }
+                if let sessions {
+                    if sessions.isEmpty {
+                        Text("No Sessions").foregroundStyle(.secondary)
+                    } else {
+                        ForEach(sessions) { session in
+                            NavigationLink(value: session) {
+                                Label { Text(verbatim: session.name) } icon: { Image(systemName: "terminal") }
+                            }
+                        }
+                    }
+                }
+            }
+            Section("Connection details") {
+                HostMetadataRows(host: host)
+                if host.auth == .phoneKey {
+                    Button("Show Phone SSH Key", action: showPublicKey)
+                }
+            }
+        }
+        .navigationTitle(host.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: RuwacSession.self) { session in
+            SavedSessionInventoryView(host: host, session: session)
+        }
+        .task(id: request?.id) {
+            guard let request else { return }
+            await run(request)
+        }
+        .onDisappear { request = nil }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .password:
+                SSHPasswordSheet(login: host.login) { start(.password($0)) }
+            case .fingerprint(let fingerprint):
+                SSHFingerprintSheet(address: host.address, fingerprint: fingerprint) {
+                    do {
+                        try catalog.confirmFingerprint(fingerprint, for: host)
+                        self.sheet = nil
+                    } catch {
+                        self.sheet = nil
+                        failure = error.localizedDescription
+                    }
+                }
+            case .publicKey(let key):
+                NavigationStack {
+                    Form {
+                        Text("Add this public key to the SSH account before discovering sessions.")
+                        Text(verbatim: key).textSelection(.enabled)
+                    }
+                    .navigationTitle("Phone SSH Key")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { self.sheet = nil } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func discover() {
+        failure = nil
+        if host.fingerprint.isEmpty {
+            start(nil)
+        } else if host.auth == .password {
+            sheet = .password
+        } else {
+            do { start(.phoneKey(try PhoneSSHKey.load())) }
+            catch { failure = error.localizedDescription }
+        }
+    }
+
+    private func start(_ credential: SSHCredential?) {
+        failure = nil
+        sessions = nil
+        request = Request(credential: credential)
+    }
+
+    private func showPublicKey() {
+        do {
+            let key = try PhoneSSHKey.load()
+            sheet = .publicKey(String(openSSHPublicKey: key.publicKey) + " RUWAC")
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    private func run(_ operation: Request) async {
+        defer { if request?.id == operation.id { request = nil } }
+        do {
+            if let credential = operation.credential {
+                let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+                let found = try await client.sessions()
+                try Task.checkCancellation()
+                sessions = found
+            } else {
+                let fingerprint = try await SavedSSHTransport.fingerprint(for: host)
+                try Task.checkCancellation()
+                sheet = .fingerprint(fingerprint)
+            }
+        } catch {
+            if !Task.isCancelled { failure = error.localizedDescription }
+        }
+    }
+}
+
+struct SSHPasswordSheet: View {
+    let login: String
+    let connect: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text(verbatim: login)
+                SecureField("SSH password", text: $password)
+                    .accessibilityIdentifier("ssh-password")
+                Text("Enter the password for this discovery.")
+                    .foregroundStyle(.secondary)
+            }
+            .navigationTitle("SSH Sign-In")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Sign In") {
+                        let secret = password
+                        password = ""
+                        dismiss()
+                        connect(secret)
+                    }
+                    .disabled(password.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+private struct SSHFingerprintSheet: View {
+    let address: String
+    let fingerprint: String
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var verified = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text(verbatim: address)
+                Text(verbatim: fingerprint)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("ssh-fingerprint")
+                Text("Compare this SHA256 fingerprint with your server administrator or another trusted source.")
+                Toggle("I verified this fingerprint", isOn: $verified)
+                    .accessibilityIdentifier("ssh-fingerprint-confirmation")
+            }
+            .navigationTitle("Verify SSH Host")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save Fingerprint", action: confirm)
+                        .disabled(!verified)
+                }
+            }
+        }
+    }
+}

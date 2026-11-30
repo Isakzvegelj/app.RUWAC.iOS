@@ -1,0 +1,33 @@
+{
+  "sessions": [
+    {"id":"session_11111111111111111111111111111111","name":"Workshop","active_window":"window_11111111111111111111111111111111","windows":["window_11111111111111111111111111111111","window_22222222222222222222222222222222"],"rows":24,"cols":80,"previous_window":null,"restored":false},
+    {"id":"session_22222222222222222222222222222222","name":"Archived session","active_window":"window_33333333333333333333333333333333","windows":["window_33333333333333333333333333333333"],"rows":24,"cols":80,"previous_window":null,"restored":true}
+  ],
+  "inventory": {
+    "session_11111111111111111111111111111111": {
+      "windows": [
+        {"id":"window_11111111111111111111111111111111","name":"Build log","panes":["pane_11111111111111111111111111111111","pane_22222222222222222222222222222222"],"active_pane":"pane_11111111111111111111111111111111"},
+        {"id":"window_22222222222222222222222222222222","name":"Shell","panes":["pane_33333333333333333333333333333333"],"active_pane":"pane_33333333333333333333333333333333"}
+      ],
+      "panes": [
+        {"id":"pane_11111111111111111111111111111111","window":"window_11111111111111111111111111111111","pid":3011,"ended":false,"restored":false,"exit_code":null,"rows":12,"cols":80},
+        {"id":"pane_22222222222222222222222222222222","window":"window_11111111111111111111111111111111","pid":3012,"ended":false,"restored":false,"exit_code":null,"rows":12,"cols":80},
+        {"id":"pane_33333333333333333333333333333333","window":"window_22222222222222222222222222222222","pid":3013,"ended":false,"restored":false,"exit_code":null,"rows":24,"cols":80}
+      ]
+    },
+    "session_22222222222222222222222222222222": {
+      "windows": [
+        {"id":"window_33333333333333333333333333333333","name":"Review","panes":["pane_44444444444444444444444444444444"],"active_pane":"pane_44444444444444444444444444444444"}
+      ],
+      "panes": [
+        {"id":"pane_44444444444444444444444444444444","window":"window_33333333333333333333333333333333","pid":null,"ended":true,"restored":true,"exit_code":0,"rows":24,"cols":80}
+      ]
+    }
+  },
+  "snapshots": {
+    "pane_11111111111111111111111111111111": {"pane":"pane_11111111111111111111111111111111","text":"[09:41] Starting example build\n[09:41] 24 checks passed\n[09:41] Unicode sample: ž 界 é\n[09:41] Waiting for the next change…","ansiText":"[09:41] Starting example build\u001b[0m\n[09:41] \u001b[0;1;92m24 checks passed\u001b[0m\n[09:41] Unicode sample: \u001b[0;38;5;39mž 界 é\u001b[0m\n[09:41] \u001b[0;38;2;143;130;209mWaiting for the next change…\u001b[0m\n","lines":4,"matched":null,"ended":false,"buffer":"active","format":"plain"},
+    "pane_22222222222222222222222222222222": {"pane":"pane_22222222222222222222222222222222","text":"Watching fixture files…","lines":1,"matched":null,"ended":false,"buffer":"active","format":"plain"},
+    "pane_33333333333333333333333333333333": {"pane":"pane_33333333333333333333333333333333","text":"example@workbench:~$","lines":1,"matched":null,"ended":false,"buffer":"active","format":"plain"},
+    "pane_44444444444444444444444444444444": {"pane":"pane_44444444444444444444444444444444","text":"Example review completed\nProcess exited with status 0","lines":2,"matched":null,"ended":true,"buffer":"active","format":"plain"}
+  }
+}

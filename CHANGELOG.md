@@ -1,0 +1,22 @@
+# Changelog
+
+## Unreleased
+
+- Added read-only window and pane discovery for saved hosts. Session inventory
+  shows running and ended panes in server order over pinned SSH.
+- Added pinned SSH session discovery for saved hosts, with first-use fingerprint
+  verification, password or device-key authentication, and a read-only session list.
+- Added local host setup and a Files-based JSON import review with duplicate
+  detection and explicit approval for corrected connection details.
+- Added default terminal colors, a plain-text toggle and a fullscreen snapshot
+  viewer for iPhone and iPad. Older engines and saved plain output remain readable.
+- Split the editable Apple sources into `app.RUWAC.iOS` and `RUWAC.mOS`.
+- Added a separate native macOS client with RUWAC terminal sessions, remote file
+  downloads, Web Preview, and a handoff to an installed Remote Desktop client.
+- Compared the Fedora 0.4.85 protocol with the iOS client's snapshot calls.
+- Provisioned the local development checkout and passed the protocol and navigation
+  suites on iPhone 17 Pro and iPad Pro 13-inch simulators.
+- Added a fixture-backed iPhone and iPad app for browsing hosts, sessions, windows,
+  and read-only pane snapshots, including saved output and connection retries.
+- Added a protocol v0 read client with framed replies and local contract fixtures.
+- Created the native project scaffold and separate Linux and Android reference intake.

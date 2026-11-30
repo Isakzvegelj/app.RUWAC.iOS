@@ -1,0 +1,175 @@
+# Native iPhone and iPad port
+
+## References inspected
+
+The filtered cvf intake for window and pane discovery verified Android
+**0.2.14, build 22** and Linux **0.4.87**. Android's README, acceptance notes, host-import format,
+terminal screen, color renderer and capture request define the mobile UX.
+Linux's API contract, protocol v0, inventory handlers and terminal grid export
+define the wire behavior. The protocol change review below uses Linux 0.4.81 as
+its comparison baseline. The reference versions are independent of the iOS
+release version.
+
+## Parity and ownership
+
+| Workflow | Current SwiftUI behavior | Remaining parity |
+| --- | --- | --- |
+| Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. | Editing/removing saved metadata, job metadata, searchable agent inventory and connection tabs. |
+| Existing terminals | Demo hosts can fetch up to 200 lines from the active buffer, including saved output from ended panes. Saved hosts show read-only inventory. | Live pane capture, auto-refresh, follow mode, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
+| Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot and keeps its color setting when dismissed. | Refresh within fullscreen and restoration of its scroll position. Connection and input controls depend on live transport. |
+| Reconnect | Each saved-host discovery uses a bounded SSH connection and retains the configured executable and socket. | Reattach to the same engine and opaque session/window/pane IDs. Preserve drafts across disconnect and compare process identity before enabling input. |
+| Saved Codex/Claude threads | Pending. | Add searchable, paged metadata. Explicit resume must resolve the exact thread ID and folder, preserve the current pane, and handle reuse or refusal. Keep internal reviews unresumable. |
+| Explicit input, images and files | Observation only. | Bind confirmation to the exact pane and live foreground identity. Cover text, Enter, key shortcuts, prompt pickers and explicit new-window creation. Support image selection from Files or clipboard, preview the normalized image, stage it privately over pinned SSH, check Codex capability and acknowledgement, and require inspection after uncertain delivery. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
+| Host trust and credentials | Explicit first-use SHA256 verification, pinned handshakes and changed-key refusal. Passwords are requested per discovery. A device-only Keychain Ed25519 key supports manual public-key enrollment. | Optional Keychain password saving, key enrollment from the app and remote installation or updates. |
+| Speech | Pending. | On-device dictation into an editable draft and accessible TTS for a selected snapshot. Validate Apple speech availability and permissions. |
+| VPN and home network | Pending. | Preserve the independent home-network hint, connection status and explicit VPN actions. Review Network Extension entitlement, privacy requirements and VPN engine licensing before importing private setups. |
+| Settings and support | Pending. | About, sanitized diagnostics and feedback with a reviewable screenshot. The Android APK updater is specific to Android distribution. |
+| GTK, RDP, web preview and desktop services | Outside the phone port scope. | Keep PTYs, focus, terminal buffers, checkpoints and provider processes in the Linux daemon. |
+
+## Protocol and app structure
+
+The 2026-11-29 intake again verified Android **0.2.13, build 21** and Linux
+**0.4.85**. Add Host follows Android's metadata validation, with port 9223 and
+Phone SSH key as the form defaults. Import accepts up to 2 MiB and 1,000 hosts,
+defaults to Password when auth is omitted, and permits a blank username.
+Files remain in preview until confirmation. Equivalent entries are skipped.
+Matches use the ID, SSH endpoint, or case-insensitive name with the same account.
+Corrections keep the saved ID and clear the expected fingerprint. They require
+explicit approval before a single catalog write. iOS also rejects multiple
+corrections aimed at the same saved ID and requires a fresh review if the
+catalog changes meanwhile.
+
+The iOS catalog stores metadata in app-private Application Support with
+complete file protection and backup exclusion. Add and import are local
+operations. Imported expected fingerprints are used as the pin. If the host
+has no pin, iOS obtains the SHA256 fingerprint without offering credentials,
+asks for out-of-band confirmation, and saves the pin for that exact bookmark.
+
+A portable import can include the connection metadata fields
+`id`, `name`, `hostname`, `port`, `username`, `group`, `auth`,
+`fingerprint`, `executable`, and `socket`. Name and hostname are required.
+
+```json
+{
+  "schema": "ruwac.hosts.v1",
+  "hosts": [
+    {
+      "name": "Example node",
+      "hostname": "192.0.2.10",
+      "port": 22,
+      "username": "operator",
+      "auth": "PHONE_KEY"
+    }
+  ]
+}
+```
+
+SwiftUI owns local navigation and selection. On iPad the Hosts list can sit beside the selected host. On iPhone the same flow uses stacked navigation. A typed read-only client owns protocol v0 and uses a fixture or a saved-host transport. The SSH transport accepts `session.list` with empty parameters and `window.list` or `pane.list` with one valid session ID. It submits JSON over stdin to the saved Linux `ruwac [--socket …] request` command, which forwards to the existing same-UID Unix socket. The command receives a quoted executable and socket, and stdout is bounded and checked for response correlation. Each request uses its own pinned SSH exec channel. For password hosts, the selected session's two reads share the password entered for that load. Discovery uses one engine at a time and leaves daemon startup, terminal attachment and terminal input outside the transport.
+
+Android 0.2.14 reuses existing daemons and offers a Sessions picker. iOS opens a read-only inventory for the selected saved-host session. Linux 0.4.87 adds retirement of empty engines when routing new local work. The raw `request` path still uses the configured socket or the current read route, and the three inventory handlers still use protocol v0.
+
+SwiftNIO SSH negotiates Ed25519 or NIST ECDSA host keys. A saved pin has to
+match the negotiated key. An imported RSA fingerprint or a fingerprint for a
+different key on the same server will be refused.
+
+- The daemon frame is a 4-byte unsigned big-endian length followed by 1–1,048,576 UTF-8 JSON bytes. The response has protocol `version: 0`, the sent `id`, and exactly one of `result` or `error`. Errors carry `code` and `message`.
+- `session.list` takes `{}` and returns an array. `window.list` and `pane.list` take `session` and return arrays. Windows carry their ordered pane IDs. Panes carry their owning `window` and `ended` status. The reads can race with pane closure or movement. The app joins by pane ID and owning window, keeps the window and pane order from `window.list`, and omits windows with zero matching panes. A stale session tells the user to return to the session list and refresh it.
+- `pane.capture` takes the opaque `pane` ID plus bounded `lines` and supports an active or primary buffer and plain or ANSI format. The terminal view requests the active buffer with `format: "ansi"`, then checks the returned pane, buffer and format. If an older engine returns plain text or omits the format it remains readable. If the engine rejects the selector with `INVALID_PARAMS`, iOS repeats the same bounded read once with the selector omitted. Linux uses a 64 KiB limit for ANSI and may return unstyled text from ended/checkpoint history.
+- iOS interprets the SGR styling emitted by Linux and discards other control sequences. Both the plain-text toggle and fullscreen use the same captured snapshot. Capture and presentation leave terminal attachments, focus, sizing and process state untouched. Rust fixtures exercise framed request correlation, live pane capture and ended history. Native fixtures use synthetic v0 messages.
+
+### Protocol delta through 0.4.85
+
+- The framing implementation, daemon request loop, and protocol v0 documentation are byte-identical to 0.4.81. `window.list`, `pane.list`, and `pane.capture` have identical handlers. The only change to `session.list` is the additive `size_policy` field. The current Swift decoder consumes `id` and `name`, so the new field requires no change to the snapshot client. This is a source comparison. Live transport compatibility still needs an isolated daemon test.
+- `controller_owned_sizing: 1` adds opt-in `controller_owned` sessions and `session.size`, `session.sizeClaim`, and `session.sizeRelease`. Attachments begin as viewers in these sessions. Shared geometry changes require explicit control and the current generation. A future iOS renderer should attach as a non-sizing viewer and preserve the server grid. Reconnect should preserve the exact engine and opaque IDs. The newer CLI can list sessions across multiple engines and flag duplicate names, while the daemon RPC addresses one engine.
+- `pane.clipboard` and render metadata expose an OSC 52 clipboard offer by serial. The desktop fetches it behind a user gesture. A future iOS client should preserve that consent boundary. `client.render` also accepts `links: true` for link metadata. The current client reads plain text snapshots. Ctrl+S flow control for new PTYs and the desktop shortcut changes do not change the wire format.
+
+## License and release gates
+
+The Android app declares GPLv3 and preserves distinct OpenVPN and Apache-2.0 installer notices in `THIRD_PARTY_NOTICES.md`. The Linux workspace declares Apache-2.0. The iOS implementation uses original Swift and SSH dependencies from Apple, pinned in `Package.resolved`, including [SwiftNIO SSH 0.15.2](https://github.com/apple/swift-nio-ssh/tree/0.15.2) and [SwiftNIO 2.105.2](https://github.com/apple/swift-nio/tree/2.105.2). Their source license is Apache-2.0. Paramiko is used only in the local test fixture. Review transitive notices and Apple distribution eligibility before release. The Linux security assessment documents an unsuppressed RSA issue in its desktop dependency graph, which the iOS app does not use.
+
+Before distribution, qualify the release checkout and its committed candidate receipt, confirm the independent iOS version projection and intended Git authority, register the bundle ID, verify the signing identity and profile, and confirm the App Store Connect record. Pinned SSH is exercised against an isolated server in simulators. Physical-device networking and live-host interoperability remain separate acceptance work.
+
+| Install target | Distribution path |
+| --- | --- |
+| macOS desktop client | Build a Mac-native `.app`, sign it with Developer ID and notarize it. Host the versioned archive and expose it through a [Homebrew tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap) as a [cask](https://docs.brew.sh/Cask-Cookbook). A command-line-only Mac build could use a formula. |
+| iPhone, iPad, and compatible Apple silicon Macs | Release RUWAC.iOS through App Store Connect and verify [Apple silicon Mac availability](https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/manage-availability-of-iphone-and-ipad-apps-on-macs-with-apple-silicon) if offering the iPad interface on Mac. |
+| Fedora | Use the project’s existing `zvegelj/ruwac` COPR repository for `ruwac` and `ruwac-desktop`, installed through [DNF](https://developer.fedoraproject.org/deployment/copr/copr-cli.html). |
+| Android | Retain the existing hosted APK path for direct downloads. A store release uses a signed Android App Bundle in [Google Play Console](https://support.google.com/googleplay/android-developer/answer/9859152). |
+
+## Simulator evidence
+
+The first candidate targets iOS 17 and uses development metadata `0.0.1` / `1`. The repaired local 0rig 0.4.17 overlay bootstrapped `/app/RUWAC.iOS` on its initial Git branch. The candidate and protected memory receipts verified. `0rig ios test` generated the Xcode project and built the app with Xcode 27.2 using simulator-local ad hoc signing.
+
+| iOS 26.5 simulator | Protocol tests | UI tests | Result bundle under `/app/RUWAC.iOS/.artifacts/TestResults` |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 5 passed | 2 passed | `20261128T181747Z.xcresult` |
+| iPad Pro 13-inch (M5) | 5 passed | 2 passed | `20261128T181846Z.xcresult` |
+
+The terminal snapshot update passed through `0rig ios test` in
+`/app/app.RUWAC.iOS` on 2026-11-28. The protocol and rendering fixtures cover
+ANSI styles and Unicode, legacy plain responses, an unsupported format selector
+and response correlation. The UI suite covers color toggling and fullscreen
+round-tripping on the selected pane, saved output, and host retry and empty states.
+
+| iOS 26.5 simulator | Protocol and rendering tests | UI tests | Result bundle under `/app/app.RUWAC.iOS/.artifacts/TestResults` |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 10 passed | 3 passed | `20261128T221623Z.xcresult` |
+| iPad Pro 13-inch (M5) | 10 passed | 3 passed | `20261128T221729Z.xcresult` |
+
+The host catalog update passed through `0rig ios test` in `/app/app.RUWAC.iOS`
+on 2026-11-29. Unit tests cover strict parsing, duplicate and ambiguous
+matches, correction approval, stale review rejection and atomic persistence.
+UI tests open and cancel the native Files picker and use synthetic JSON files
+to test review, cancellation and approval. Add Host validation and persistence
+after relaunch are also covered on both device families.
+
+| iOS 26.5 simulator | Unit tests | UI tests | Result bundle under `/app/app.RUWAC.iOS/.artifacts/TestResults` |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 16 passed | 6 passed | `20261128T232014Z.xcresult` |
+| iPad Pro 13-inch (M5) | 16 passed | 6 passed | `20261128T232211Z.xcresult` |
+
+### Isolated SSH fixture
+
+In `/app/app.RUWAC.iOS`, provision the fixture environment once and start a
+fresh server in an unused private state directory.
+
+```sh
+python3 -m venv .artifacts/ssh-fixture/venv
+.artifacts/ssh-fixture/venv/bin/python -m pip install 'paramiko==4.0.0'
+.artifacts/ssh-fixture/venv/bin/python tests/ssh_discovery_fixture.py .artifacts/ssh-fixture/run-local
+```
+
+From the edit root, launch the shared test controller with the fixture manifest
+in the runner environment. Specify the iPhone and iPad destinations in separate
+runs with `IOS_TEST_DESTINATION`.
+
+```sh
+fixture=/app/app.RUWAC.iOS/.artifacts/ssh-fixture/run-local/manifest.json
+TEST_RUNNER_RUWAC_SSH_FIXTURE="$(cat "$fixture")" 0rig ios test
+```
+
+The fixture binds to loopback, uses per-run keys and credentials, validates
+the exec request and accepts only the three discovery RPCs. Its
+audit records authentication and request types without credentials. Stop the
+fixture when the runs finish and discard its private manifest.
+
+On 2026-11-29, the Xcode 27.2 simulator suites verified Ed25519 and password
+authentication, first-use confirmation, changed-key refusal, reply correlation
+and the output cap. The fixture recorded eight `session.list` requests across
+both runs and zero authentication attempts for the wrong-pin test account.
+
+| iOS 26.5 simulator | Unit and transport tests | UI tests | Result bundle under `/app/app.RUWAC.iOS/.artifacts/TestResults` |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 19 passed | 8 passed | `20261129T005358Z.xcresult` |
+| iPad Pro 13-inch (M5) | 19 passed | 8 passed | `20261129T005646Z.xcresult` |
+
+The window and pane discovery update passed the fixture and UI suites on both
+simulators on 2026-11-29. Tests covered window and pane ordering, ended status,
+moved or removed panes, stale sessions, and requests outside the discovery
+scope. The final runs sent 20 requests across the three discovery methods.
+The fixture recorded zero authentication attempts for the changed-key case.
+
+| iOS 26.5 simulator | Unit and transport tests | UI tests | Result bundle under `/app/app.RUWAC.iOS/.artifacts` |
+| --- | --- | --- | --- |
+| iPhone 17 Pro | 20 passed | 8 passed | `TestResults/20261129T091352Z.xcresult` |
+| iPad Pro 13-inch (M5) | 20 passed | 8 passed | `WindowPane-iPad/TestResults/20261129T091408Z.xcresult` |

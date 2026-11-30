@@ -1,0 +1,108 @@
+import Foundation
+import XCTest
+@testable import RUWAC
+
+final class SavedSSHTransportTests: XCTestCase {
+    func testDeviceKeyAndReplyValidationAgainstLoopbackSSH() async throws {
+        let fixture = try Fixture.read()
+        let key = try XCTUnwrap(Data(base64Encoded: fixture.clientSeed))
+        let credential = try SSHCredential.phoneKey(.init(ed25519Key: .init(rawRepresentation: key)))
+        let host = fixture.host()
+        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+        let sessions = try await client.sessions()
+        XCTAssertEqual(sessions.map(\.name), ["SSH fixture session"])
+
+        for (username, expected) in [
+            ("wrong-id", WireError.invalidReply as any Error),
+            ("oversized", SavedSSHError.invalidReply as any Error),
+        ] {
+            let transport = SavedSSHTransport(host: fixture.host(username: username), credential: .password(fixture.password))
+            do {
+                _ = try await RuwacClient(transport: transport).sessions()
+                XCTFail("An invalid SSH reply was accepted")
+            } catch let error as WireError {
+                XCTAssertEqual(error, expected as? WireError)
+            } catch let error as SavedSSHError {
+                XCTAssertEqual(error, expected as? SavedSSHError)
+            }
+        }
+    }
+
+    func testWindowAndPaneInventoryAgainstLoopbackSSH() async throws {
+        let fixture = try Fixture.read()
+        let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(), credential: .password(fixture.password)))
+        let sessions = try await client.sessions()
+        let session = try XCTUnwrap(sessions.first)
+        let windows = try await client.inventory(in: session)
+        XCTAssertEqual(windows.map(\.name), ["SSH build window", "SSH shell window"])
+        XCTAssertEqual(windows.map { $0.panes.map(\.id) }, [
+            ["pane_" + String(repeating: "1", count: 32), "pane_" + String(repeating: "2", count: 32)],
+            ["pane_" + String(repeating: "3", count: 32)],
+        ])
+        XCTAssertEqual(windows.map { $0.panes.map(\.ended) }, [[true, false], [false]])
+
+        let stale = RuwacSession(id: "session_" + String(repeating: "9", count: 32), name: "Removed session")
+        do {
+            _ = try await client.inventory(in: stale)
+            XCTFail("A removed session returned an inventory")
+        } catch let error as RPCError {
+            XCTAssertEqual(error.code, "STALE_ID")
+        }
+    }
+
+    func testSavedTransportRejectsOutOfScopeDiscoveryRequests() async throws {
+        let host = SavedHost(
+            name: "Test", hostname: "127.0.0.1", port: 1, username: "test",
+            fingerprint: "SHA256:" + String(repeating: "A", count: 43)
+        )
+        let transport = SavedSSHTransport(host: host, credential: .password("fixture-only"))
+        let session = "session_" + String(repeating: "1", count: 32)
+        let cases: [(ReadRequest.Method, ReadRequest.Parameters)] = [
+            (.capture, .init(pane: "pane_" + String(repeating: "1", count: 32), lines: 200)),
+            (.sessions, .init(session: session)),
+            (.windows, .init()),
+            (.windows, .init(session: "other")),
+            (.panes, .init(session: session, pane: "other")),
+        ]
+        for (method, parameters) in cases {
+            let query = ReadRequest(version: 0, id: UUID().uuidString, method: method, params: parameters)
+            let frame = try ProtocolFrame.encode(JSONEncoder().encode(query))
+            do {
+                _ = try await transport.exchange(frame)
+                XCTFail("Saved SSH accepted an unsupported \(method.rawValue) request")
+            } catch let error as SavedSSHError {
+                XCTAssertEqual(error, .remoteFailure)
+            }
+        }
+    }
+
+    func testCustomSocketIsShellQuoted() {
+        let host = SavedHost(
+            name: "Test", hostname: "node.example", username: "test",
+            executable: "/fixture/ruwac", socket: "/tmp/one's socket"
+        )
+        let transport = SavedSSHTransport(host: host, credential: .password("fixture-only"))
+        XCTAssertEqual(transport.command, #"exec '/fixture/ruwac' --socket '/tmp/one'\''s socket' request"#)
+    }
+
+    private struct Fixture: Decodable {
+        let port: Int
+        let fingerprint: String
+        let password: String
+        let clientSeed: String
+
+        static func read() throws -> Self {
+            guard let raw = ProcessInfo.processInfo.environment["RUWAC_SSH_FIXTURE"] else {
+                throw XCTSkip("Start the isolated SSH fixture to run the transport acceptance test.")
+            }
+            return try JSONDecoder().decode(Self.self, from: Data(raw.utf8))
+        }
+
+        func host(username: String = "fixture") -> SavedHost {
+            SavedHost(
+                name: "Fixture", hostname: "127.0.0.1", port: port, username: username, fingerprint: fingerprint,
+                executable: "/fixture/ruwac", socket: "/fixture/socket path"
+            )
+        }
+    }
+}
