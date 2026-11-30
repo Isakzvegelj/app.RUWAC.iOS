@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback SSH responder for RUWAC tests. It never runs a command or starts a daemon."""
+"""Loopback SSH responder. It runs only the bundled helper against synthetic indexes and a fake CLI."""
 
 import argparse
 import base64
@@ -18,10 +18,11 @@ from pathlib import Path
 import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from thread_daemon_fixture import ThreadFixture
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect"}
+INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -52,11 +53,13 @@ PANES = [
 
 
 class Fixture(paramiko.ServerInterface):
-    def __init__(self, password, authorized_key, audit):
+    def __init__(self, password, authorized_key, audit, thread_fixtures):
         self.password = password
         self.authorized_key = authorized_key
         self.audit = audit
         self.username = ""
+        self.thread_fixtures = thread_fixtures
+        self.is_thread_command = False
         self.command_ready = threading.Event()
 
     def get_allowed_auths(self, username):
@@ -82,7 +85,9 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        accepted = command == COMMAND
+        thread_fixture = self.thread_fixtures.get(self.username)
+        self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
+        accepted = command == COMMAND or self.is_thread_command
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             self.command_ready.set()
@@ -134,9 +139,14 @@ class Terminal:
             return f"SSH running pane output\nLive tick {count}\nEnter receipts {self.entered.get(username, 0)}"
 
 
-def discovery_reply(query, username, audit, terminal):
+def discovery_reply(query, username, audit, terminal, threads=None):
     method, params = query["method"], query["params"]
     operation = query.get("idempotency_key")
+    if threads is not None and method in {"window.list", "pane.list", "pane.capture", "job.query"}:
+        result = threads.read(method, params)
+        if result is not None:
+            audit("request", method=method, username=username)
+            return {"version": 0, "id": query["id"], "result": result}, 0
     if method in {"job.query", "pane.sendText", "pane.sendKey"}:
         expected = {"id", "version", "method", "params"}
         assert set(query) == (expected | ({"idempotency_key"} if operation else set()))
@@ -194,16 +204,18 @@ def discovery_reply(query, username, audit, terminal):
         reply["error"] = {"code": "STALE_ID", "message": "session does not exist"}
         return reply, 1
     reply["result"] = {"session.list": SESSIONS, "window.list": WINDOWS, "pane.list": PANES}[method]
+    if method == "session.list" and threads is not None:
+        reply["result"] = SESSIONS + threads.read(method, params)
     if username == "oversized":
         reply["result"] = [{"id": SESSION_ID, "name": "x" * LIMIT}]
     return reply, 0
 
 
-def serve(client, host_key, password, authorized_key, audit, terminal):
+def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures):
     transport = paramiko.Transport(client)
     try:
         transport.add_server_key(host_key)
-        fixture = Fixture(password, authorized_key, audit)
+        fixture = Fixture(password, authorized_key, audit, thread_fixtures)
         transport.start_server(server=fixture)
         channel = transport.accept(10)
         if channel is None or not fixture.command_ready.wait(5):
@@ -212,8 +224,16 @@ def serve(client, host_key, password, authorized_key, audit, terminal):
         with channel.makefile("rb") as incoming:
             body = incoming.read(LIMIT + 1)
         assert len(body) <= LIMIT
-        reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal)
-        channel.sendall(json.dumps(reply).encode() + b"\n")
+        threads = thread_fixtures.get(fixture.username)
+        if fixture.is_thread_command:
+            assert threads is not None and len(body) <= 16_384
+            output, status = threads.run(body, audit), 0
+            if fixture.username == "threads-loss" and json.loads(body)["action"] == "resume":
+                raise EOFError("simulated lost thread resume reply")
+        else:
+            reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal, threads)
+            output = json.dumps(reply).encode()
+        channel.sendall(output + b"\n")
         channel.send_exit_status(status)
         channel.close()
     except (EOFError, OSError, paramiko.SSHException):
@@ -249,6 +269,7 @@ def main():
     fingerprint = base64.b64encode(hashlib.sha256(host_key.asbytes()).digest()).decode().rstrip("=")
     log_lock = threading.Lock()
     terminal = Terminal()
+    thread_fixtures = {name: ThreadFixture(args.state / name) for name in ("threads", "threads-ui", "threads-loss")}
 
     def audit(event, **details):
         with log_lock, (args.state / "audit.jsonl").open("a") as handle:
@@ -269,7 +290,7 @@ def main():
         while True:
             client, _ = listener.accept()
             threading.Thread(
-                target=serve, args=(client, host_key, password, authorized_key, audit, terminal), daemon=True
+                target=serve, args=(client, host_key, password, authorized_key, audit, terminal, thread_fixtures), daemon=True
             ).start()
 
 
