@@ -130,20 +130,33 @@ struct RuwacClient: Sendable {
         try await verify(target, session: session, pane: pane)
         let operation = UUID().uuidString
         do {
-            if case .text(let draft) = input {
+            switch input {
+            case .text(let draft):
                 guard let paste = TerminalInput.bracketed(draft) else { throw TerminalInputError.invalidDraft }
-                let receipt: PasteReceipt = try await request(.sendText, .init(pane: pane.id, text: paste),
-                                                                operation: operation + "-paste")
-                guard receipt.queuedBytes == paste.utf8.count else { throw WireError.invalidReply }
+                try await queueText(paste, pane: pane, operation: operation + "-paste")
                 try await verify(target, session: session, pane: pane)
+                try await queueKey(.enter, pane: pane, operation: operation + "-enter")
+            case .key(let key):
+                try await queueKey(key, pane: pane, operation: operation + "-key")
             }
-            let receipt: KeyReceipt = try await request(.sendKey, .init(pane: pane.id, key: "Enter"),
-                                                        operation: operation + "-enter")
-            guard receipt.queued else { throw WireError.invalidReply }
         } catch TerminalInputError.invalidDraft {
             throw TerminalInputError.invalidDraft
         } catch {
             throw TerminalInputError.deliveryUncertain
+        }
+    }
+
+    private func queueText(_ text: String, pane: RuwacPane, operation: String) async throws {
+        let receipt: PasteReceipt = try await request(.sendText, .init(pane: pane.id, text: text), operation: operation)
+        guard receipt.queuedBytes == text.utf8.count else { throw WireError.invalidReply }
+    }
+
+    private func queueKey(_ key: TerminalKey, pane: RuwacPane, operation: String) async throws {
+        if let sequence = key.escapeSequence {
+            try await queueText(sequence, pane: pane, operation: operation)
+        } else {
+            let receipt: KeyReceipt = try await request(.sendKey, .init(pane: pane.id, key: key.rawValue), operation: operation)
+            guard receipt.queued else { throw WireError.invalidReply }
         }
     }
 

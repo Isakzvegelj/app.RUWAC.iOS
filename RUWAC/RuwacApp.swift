@@ -120,8 +120,10 @@ struct SnapshotPresentation: View {
     @Binding var colors: Bool
     let refresh: () -> Void
     var statusOverride: LocalizedStringKey? = nil
+    var canFollow = false
 
     @State private var fullscreen = false
+    @State private var following = true
 
     private var status: LocalizedStringKey {
         if snapshot.ended { return "Saved output · Read-only" }
@@ -136,7 +138,7 @@ struct SnapshotPresentation: View {
                 .font(.subheadline)
                 .padding()
             Divider()
-            SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output")
+            SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest)
         }
         .accessibilityHidden(fullscreen)
         .toolbar {
@@ -148,7 +150,7 @@ struct SnapshotPresentation: View {
                     Label("Fullscreen terminal", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 Menu {
-                    colorButton
+                    terminalOptions
                 } label: {
                     Label("Terminal options", systemImage: "ellipsis.circle")
                 }
@@ -156,7 +158,7 @@ struct SnapshotPresentation: View {
         }
         .fullScreenCover(isPresented: $fullscreen) {
             NavigationStack {
-                SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output")
+                SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output", follows: followsLatest)
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -165,7 +167,7 @@ struct SnapshotPresentation: View {
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Menu {
-                                colorButton
+                                terminalOptions
                             } label: {
                                 Label("Terminal options", systemImage: "ellipsis.circle")
                             }
@@ -176,9 +178,14 @@ struct SnapshotPresentation: View {
         }
     }
 
-    private var colorButton: some View {
+    private var followsLatest: Bool { canFollow && following && !snapshot.ended }
+
+    @ViewBuilder private var terminalOptions: some View {
         Button(colors ? "Turn terminal colors off" : "Turn terminal colors on") {
             colors.toggle()
+        }
+        if canFollow && !snapshot.ended {
+            Toggle("Follow latest output", isOn: $following)
         }
     }
 }
@@ -187,17 +194,29 @@ private struct SnapshotOutputView: View {
     let output: TerminalOutput
     let colors: Bool
     let identifier: String
+    let follows: Bool
 
     var body: some View {
         if output.plainText.isEmpty {
             ContentUnavailableView("No Output", systemImage: "text.alignleft")
         } else {
-            ScrollView([.vertical, .horizontal]) {
-                outputText
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier(identifier)
-                    .padding()
+            ScrollViewReader { reader in
+                ScrollView([.vertical, .horizontal]) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        outputText
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier(identifier)
+                            .padding()
+                        Color.clear.frame(height: 1).id("snapshot-end")
+                    }
+                }
+                .onChange(of: output.plainText, initial: true) { _, _ in
+                    if follows { reader.scrollTo("snapshot-end", anchor: .bottom) }
+                }
+                .onChange(of: follows) { _, enabled in
+                    if enabled { reader.scrollTo("snapshot-end", anchor: .bottom) }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(uiColor: .systemBackground))

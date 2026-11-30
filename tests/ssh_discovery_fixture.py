@@ -106,19 +106,23 @@ class Terminal:
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
                                        "command": "fixture-shell"}}
-            match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter)", operation or "")
+            match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])
             if method == "pane.sendText":
-                assert match[2] == "paste" and set(params) == {"pane", "text"}
+                assert set(params) == {"pane", "text"}
                 text = params["text"]
-                assert text.startswith("\x1b[200~") and text.endswith("\x1b[201~")
+                if match[2] == "paste":
+                    assert text.startswith("\x1b[200~") and text.endswith("\x1b[201~")
+                else:
+                    assert match[2] == "key" and text in {"\x1b[D", "\x1b[C", "\x1b[1;2D"}
                 if username == "lost-paste":
                     raise EOFError("simulated lost reply after accepting paste")
                 return {"queued_bytes": len(text.encode())}
-            assert method == "pane.sendKey" and match[2] == "enter"
-            assert params == {"pane": RUNNING_PANE, "key": "Enter"}
-            self.entered[username] = self.entered.get(username, 0) + 1
+            assert method == "pane.sendKey" and match[2] in {"enter", "key"}
+            assert set(params) == {"pane", "key"} and params["key"] in {"Enter", "Tab", "Escape", "Up", "Down"}
+            if params["key"] == "Enter":
+                self.entered[username] = self.entered.get(username, 0) + 1
             return {"queued": True}
 
     def capture(self, username):

@@ -11,7 +11,7 @@ Select a session to see its windows and their running or ended panes. Password
 hosts prompt once per inventory load. Select a pane to view its output. Running
 panes refresh every two seconds while the app is active. Ended panes show saved
 output. On a verified running process, review a draft and confirm **Paste and
-Send Enter**, or confirm **Enter** on its own. **Reconnect** keeps the draft and
+Send Enter**, or send a key from **Keys** with confirmation. **Reconnect** keeps the draft and
 requires the same pane and process before restoring input.
 
 Open **Workbench → Workshop → Pane 1** to see a read-only color snapshot.

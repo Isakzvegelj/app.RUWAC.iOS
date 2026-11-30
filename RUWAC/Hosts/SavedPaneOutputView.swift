@@ -17,7 +17,8 @@ struct SavedPaneOutputView: View {
     @State private var didStart = false
     @State private var failure: String?
     @State private var uncertain = false
-    @State private var proposed: PendingInput?
+    @State private var checkedOutputAvailable = false
+    @State private var proposed: ProposedInput?
     @State private var confirming = false
     @State private var pending: PendingInput?
     @State private var revision = 0
@@ -27,10 +28,14 @@ struct SavedPaneOutputView: View {
         let foreground: Bool
     }
 
-    private struct PendingInput: Identifiable {
-        let id = UUID()
+    private struct ProposedInput {
         let input: TerminalInput
         let target: TerminalJob
+    }
+
+    private struct PendingInput: Identifiable {
+        let id = UUID()
+        let proposal: ProposedInput
         let credential: SSHCredential
     }
 
@@ -43,7 +48,7 @@ struct SavedPaneOutputView: View {
         Group {
             if let snapshot {
                 SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $colors,
-                                     refresh: refresh, statusOverride: outputStatus)
+                                     refresh: refresh, statusOverride: outputStatus, canFollow: true)
                     .safeAreaInset(edge: .bottom, spacing: 0) { controls }
             } else if credential != nil {
                 ProgressView("Loading Pane Output…")
@@ -84,13 +89,18 @@ struct SavedPaneOutputView: View {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
         }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
-            Button(proposed?.input == .enter ? "Send Enter" : "Paste and Send Enter", action: confirmSend)
+            Button(confirmationTitle, action: confirmSend)
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
                 Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
             }
         }
+    }
+
+    private var confirmationTitle: String {
+        if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
+        return "Paste and Send Enter"
     }
 
     private var outputStatus: LocalizedStringKey {
@@ -107,7 +117,7 @@ struct SavedPaneOutputView: View {
             if uncertain {
                 Text(TerminalInputError.deliveryUncertain.localizedDescription).font(.footnote)
                 Button("I checked the terminal") { uncertain = false }
-                    .disabled(credential == nil || job?.acceptsInput != true)
+                    .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
             }
             if snapshot?.ended == false {
                 Toggle("Auto-refresh output", isOn: $live)
@@ -125,9 +135,15 @@ struct SavedPaneOutputView: View {
                         Button("Send to terminal") { propose(.text(draft)) }
                             .buttonStyle(.borderedProminent)
                             .disabled(!inputEnabled || TerminalInput.bracketed(draft) == nil)
-                        Button("Enter") { propose(.enter) }
+                        Button("Enter") { propose(.key(.enter)) }
                             .buttonStyle(.bordered)
                             .disabled(!inputEnabled)
+                        Menu("Keys") {
+                            ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in
+                                Button(key.rawValue) { propose(.key(key)) }
+                            }
+                        }
+                        .disabled(!inputEnabled)
                         if pending != nil { ProgressView() }
                     }
                 }
@@ -152,6 +168,7 @@ struct SavedPaneOutputView: View {
     private func connect(_ credential: SSHCredential) {
         failure = nil
         job = nil
+        checkedOutputAvailable = false
         self.credential = credential
         revision += 1
     }
@@ -193,6 +210,7 @@ struct SavedPaneOutputView: View {
 
             try Task.checkCancellation()
             snapshot = first
+            checkedOutputAvailable = uncertain
             while live {
                 try await Task.sleep(for: .seconds(2))
                 let next = try await client.snapshot(of: terminal.pane, format: .ansi)
@@ -211,14 +229,14 @@ struct SavedPaneOutputView: View {
     }
 
     private func propose(_ input: TerminalInput) {
-        guard inputEnabled, let job, let credential else { return }
-        proposed = PendingInput(input: input, target: job, credential: credential)
+        guard inputEnabled, let job else { return }
+        proposed = ProposedInput(input: input, target: job)
         confirming = true
     }
 
     private func confirmSend() {
-        guard inputEnabled, let proposed, job == proposed.target else { return }
-        pending = proposed
+        guard inputEnabled, let proposed, job == proposed.target, let credential else { return }
+        pending = PendingInput(proposal: proposed, credential: credential)
         self.proposed = nil
     }
 
@@ -226,11 +244,12 @@ struct SavedPaneOutputView: View {
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
         defer { pending = nil }
         do {
-            try await client.submit(action.input, to: action.target, session: session, pane: terminal.pane)
-            if case .text(let sent) = action.input, sent == draft { draft = "" }
+            try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
+            if case .text(let sent) = action.proposal.input, sent == draft { draft = "" }
             if credential != nil { refresh() }
         } catch TerminalInputError.deliveryUncertain {
             uncertain = true
+            checkedOutputAvailable = false
             if credential != nil { refresh() }
         } catch {
             disconnect(error)

@@ -33,7 +33,7 @@ struct TerminalJob: Decodable, Equatable, Sendable {
 }
 
 enum TerminalInput: Equatable, Sendable {
-    case text(String), enter
+    case text(String), key(TerminalKey)
 
     private static let pasteStart = "\u{1B}[200~"
     private static let pasteEnd = "\u{1B}[201~"
@@ -56,6 +56,28 @@ enum TerminalInput: Equatable, Sendable {
               text.utf8.count >= pasteStart.utf8.count + pasteEnd.utf8.count else { return false }
         let body = String(text.dropFirst(pasteStart.count).dropLast(pasteEnd.count))
         return bracketed(body) == text
+    }
+}
+
+enum TerminalKey: String, CaseIterable, Identifiable, Sendable {
+    case enter = "Enter"
+    case tab = "Tab"
+    case escape = "Escape"
+    case up = "Up"
+    case down = "Down"
+    case left = "Left"
+    case right = "Right"
+    case shiftLeft = "Shift+Left"
+
+    var id: String { rawValue }
+
+    var escapeSequence: String? {
+        switch self {
+        case .left: "\u{1B}[D"
+        case .right: "\u{1B}[C"
+        case .shiftLeft: "\u{1B}[1;2D"
+        default: nil
+        }
     }
 }
 

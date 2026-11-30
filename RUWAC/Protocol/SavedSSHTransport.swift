@@ -96,15 +96,20 @@ struct SavedSSHTransport: RuwacTransport {
         guard allowsTerminalInput, let pane = request.params.pane,
               pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil,
               let operation = request.operation else { return false }
-        let suffix = request.method == .sendText ? "-paste" : "-enter"
-        guard operation.hasSuffix(suffix), UUID(uuidString: String(operation.dropLast(suffix.count))) != nil else {
-            return false
-        }
+        guard let separator = operation.lastIndex(of: "-"),
+              UUID(uuidString: String(operation[..<separator])) != nil else { return false }
+        let suffix = operation[separator...]
         if request.method == .sendText {
-            guard let text = request.params.text, TerminalInput.isBracketed(text) else { return false }
-            return request.params == .init(pane: pane, text: text)
+            guard let text = request.params.text, request.params == .init(pane: pane, text: text) else { return false }
+            switch suffix {
+            case "-paste": return TerminalInput.isBracketed(text)
+            case "-key": return TerminalKey.allCases.contains { $0.escapeSequence == text }
+            default: return false
+            }
         }
-        return request.params == .init(pane: pane, key: "Enter")
+        guard let rawKey = request.params.key, let key = TerminalKey(rawValue: rawKey),
+              key.escapeSequence == nil, request.params == .init(pane: pane, key: rawKey) else { return false }
+        return suffix == "-key" || (suffix == "-enter" && key == .enter)
     }
 
     var command: String {
