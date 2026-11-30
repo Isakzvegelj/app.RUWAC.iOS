@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+## v0.2.14i1 - 2026-11-30 - ios
 - Added read-only pane snapshots for saved hosts, with manual refresh and
   fullscreen viewing over pinned SSH.
 - Added read-only window and pane discovery for saved hosts. Session inventory

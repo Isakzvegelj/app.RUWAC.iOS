@@ -1,56 +1,67 @@
+---
 name: RUWAC
 options:
   deploymentTarget:
-    iOS: "17.0"
-  postGenCommand: mkdir -p RUWAC.xcodeproj/project.xcworkspace/xcshareddata/swiftpm && cp Package.resolved RUWAC.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+    iOS: '17.0'
+  postGenCommand: mkdir -p RUWAC.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+    && cp Package.resolved RUWAC.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 settings:
   base:
-    SWIFT_VERSION: "6.0"
-    TARGETED_DEVICE_FAMILY: "1,2"
-    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: '6.0'
+    TARGETED_DEVICE_FAMILY: '1,2'
+    GENERATE_INFOPLIST_FILE: true
 packages:
   SwiftNIOSSH:
     url: https://github.com/apple/swift-nio-ssh.git
-    exactVersion: "0.15.2"
+    exactVersion: 0.15.2
   SwiftNIO:
     url: https://github.com/apple/swift-nio.git
-    exactVersion: "2.105.2"
+    exactVersion: 2.105.2
 targets:
   RUWAC:
     type: application
     platform: iOS
-    sources: [RUWAC]
+    sources:
+    - RUWAC
     dependencies:
-      - package: SwiftNIOSSH
-        product: NIOSSH
-      - package: SwiftNIO
-        products: [NIOCore, NIOPosix]
+    - package: SwiftNIOSSH
+      product: NIOSSH
+    - package: SwiftNIO
+      products:
+      - NIOCore
+      - NIOPosix
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pzb.ruwac.ios
-        MARKETING_VERSION: "0.0.1"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: 0.2.14
+        CURRENT_PROJECT_VERSION: '2'
         INFOPLIST_KEY_CFBundleDisplayName: RUWAC
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "RUWAC connects over SSH to saved hosts on your local network."
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: RUWAC connects over SSH to saved
+          hosts on your local network.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+          UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait
+          UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft
+          UIInterfaceOrientationLandscapeRight
   RUWACTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [RUWACTests]
+    sources:
+    - RUWACTests
     dependencies:
-      - target: RUWAC
+    - target: RUWAC
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pzb.ruwac.ios.tests
   RUWACUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [RUWACUITests]
+    sources:
+    - RUWACUITests
     dependencies:
-      - target: RUWAC
+    - target: RUWAC
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pzb.ruwac.ios.uitests
@@ -60,4 +71,6 @@ schemes:
       targets:
         RUWAC: all
     test:
-      targets: [RUWACTests, RUWACUITests]
+      targets:
+      - RUWACTests
+      - RUWACUITests
