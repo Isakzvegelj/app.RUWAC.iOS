@@ -57,13 +57,15 @@ class Fixture(paramiko.ServerInterface):
         self.authorized_key = authorized_key
         self.audit = audit
         self.username = ""
-        self.command_ready = threading.Event()
+        self.commands = set()
+        self.command_ready = threading.Condition()
+        self.connection_id = str(uuid.uuid4())
 
     def get_allowed_auths(self, username):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope"} | INTERACTIVE
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
@@ -85,7 +87,9 @@ class Fixture(paramiko.ServerInterface):
         accepted = command == COMMAND
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
-            self.command_ready.set()
+            with self.command_ready:
+                self.commands.add(channel.get_id())
+                self.command_ready.notify_all()
         return accepted
 
 
@@ -205,17 +209,28 @@ def serve(client, host_key, password, authorized_key, audit, terminal):
         transport.add_server_key(host_key)
         fixture = Fixture(password, authorized_key, audit)
         transport.start_server(server=fixture)
-        channel = transport.accept(10)
-        if channel is None or not fixture.command_ready.wait(5):
-            return
-        channel.settimeout(5)
-        with channel.makefile("rb") as incoming:
-            body = incoming.read(LIMIT + 1)
-        assert len(body) <= LIMIT
-        reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal)
-        channel.sendall(json.dumps(reply).encode() + b"\n")
-        channel.send_exit_status(status)
-        channel.close()
+        while transport.is_active():
+            channel = transport.accept(1)
+            if channel is None:
+                continue
+            with channel:
+                with fixture.command_ready:
+                    if not fixture.command_ready.wait_for(lambda: channel.get_id() in fixture.commands, timeout=5):
+                        continue
+                    fixture.commands.remove(channel.get_id())
+                channel.settimeout(5)
+                try:
+                    with channel.makefile("rb") as incoming:
+                        body = incoming.read(LIMIT + 1)
+                    assert len(body) <= LIMIT
+                    query = json.loads(body)
+                    reply, status = discovery_reply(query, fixture.username, audit, terminal)
+                    if fixture.username == "connection-scope" and query["method"] == "session.list":
+                        reply["result"] = [dict(SESSIONS[0], name=fixture.connection_id)]
+                    channel.sendall(json.dumps(reply).encode() + b"\n")
+                    channel.send_exit_status(status)
+                except (EOFError, OSError, paramiko.SSHException):
+                    pass
     except (EOFError, OSError, paramiko.SSHException):
         # Probes and refused host keys intentionally close before opening a channel.
         pass

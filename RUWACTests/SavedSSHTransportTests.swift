@@ -154,6 +154,45 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertTrue(snapshot.text.contains("Enter receipts 1"))
     }
 
+    func testPinnedConnectionStaysScopedAcrossExecRequests() async throws {
+        let fixture = try Fixture.read()
+        let host = fixture.host(username: "connection-scope")
+        let transport = SavedSSHTransport(host: host, credential: .password(fixture.password))
+        let client = RuwacClient(transport: transport)
+
+        let first = try await client.sessions()
+        XCTAssertEqual(first.count, 1)
+        let session = try XCTUnwrap(first.first)
+        XCTAssertNotNil(UUID(uuidString: session.name))
+        let inventory = try await client.inventory(in: session)
+        XCTAssertEqual(inventory.count, 2)
+
+        let stale = RuwacSession(id: "session_" + String(repeating: "9", count: 32), name: "Removed session")
+        do {
+            _ = try await client.inventory(in: stale)
+            XCTFail("An unavailable session returned inventory")
+        } catch let error as RPCError {
+            XCTAssertEqual(error.code, "STALE_ID")
+        }
+        let afterError = try await client.sessions()
+        XCTAssertEqual(afterError, first)
+
+        let otherConnection = RuwacClient(
+            transport: SavedSSHTransport(host: host, credential: .password(fixture.password))
+        )
+        let next = try await otherConnection.sessions()
+        XCTAssertEqual(next.map(\.id), first.map(\.id))
+        XCTAssertNotEqual(next.map(\.name), first.map(\.name))
+
+        transport.disconnect()
+        do {
+            _ = try await client.sessions()
+            XCTFail("A disconnected transport reopened without a new sign-in")
+        } catch let error as SavedSSHError {
+            XCTAssertEqual(error, .connection)
+        }
+    }
+
     func testCustomSocketIsShellQuoted() {
         let host = SavedHost(
             name: "Test", hostname: "node.example", username: "test",
