@@ -246,8 +246,10 @@ final class SavedSSHTransportTests: XCTestCase {
         }
 
         func host(username: String = "fixture") -> SavedHost {
-            SavedHost(
-                name: "Fixture", hostname: "127.0.0.1", port: port, username: username, fingerprint: fingerprint,
+            // A host value retains its fixture state across every SSH reconnect within this test.
+            let scoped = username == "fixture" ? username : username + "@" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            return SavedHost(
+                name: "Fixture", hostname: "127.0.0.1", port: port, username: scoped, fingerprint: fingerprint,
                 executable: "/fixture/ruwac", socket: "/fixture/socket path"
             )
         }

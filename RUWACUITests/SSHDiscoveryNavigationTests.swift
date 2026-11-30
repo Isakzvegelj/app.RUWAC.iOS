@@ -168,9 +168,10 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
     @MainActor
     private func openSavedHost(fixture: Fixture, fingerprint: String, username: String) throws -> XCUIApplication {
+        let scoped = username + "@" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
-            "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
+            "username": scoped, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
             "socket": "/fixture/socket path",
         ]
         let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])

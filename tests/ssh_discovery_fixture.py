@@ -52,13 +52,33 @@ PANES = [
 ]
 
 
+class FixtureRuns:
+    def __init__(self, directory):
+        self.directory = directory
+        self.lock = threading.Lock()
+        self.runs = {}
+
+    def state(self, username, run_id):
+        key = (username, run_id)
+        with self.lock:
+            if key not in self.runs:
+                threads = None
+                if username in {"threads", "threads-ui", "threads-loss"}:
+                    directory = self.directory / run_id if run_id else self.directory
+                    threads = ThreadFixture(directory / username)
+                self.runs[key] = Terminal(), threads
+            return self.runs[key]
+
+
 class Fixture(paramiko.ServerInterface):
-    def __init__(self, password, authorized_key, audit, thread_fixtures):
+    def __init__(self, password, authorized_key, audit, runs):
         self.password = password
         self.authorized_key = authorized_key
         self.audit = audit
         self.username = ""
-        self.thread_fixtures = thread_fixtures
+        self.runs = runs
+        self.terminal = None
+        self.threads = None
         self.is_thread_command = False
         self.command_ready = threading.Event()
 
@@ -66,11 +86,14 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        account, separator, run_id = username.partition("@")
+        valid_scope = not separator or re.fullmatch(r"[a-fA-F0-9]{32}", run_id) is not None
+        allowed = valid_scope and account in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
-            self.username = username
+            self.username = account
+            self.terminal, self.threads = self.runs.state(account, run_id.lower())
         return paramiko.AUTH_SUCCESSFUL if accepted else paramiko.AUTH_FAILED
 
     def check_auth_publickey(self, username, key):
@@ -78,6 +101,7 @@ class Fixture(paramiko.ServerInterface):
         self.audit("publickey", username=username, accepted=accepted)
         if accepted:
             self.username = username
+            self.terminal, self.threads = self.runs.state(username, "")
         return paramiko.AUTH_SUCCESSFUL if accepted else paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, channel_id):
@@ -85,7 +109,7 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        thread_fixture = self.thread_fixtures.get(self.username)
+        thread_fixture = self.threads
         self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         accepted = command == COMMAND or self.is_thread_command
         self.audit("exec", accepted=accepted, username=self.username)
@@ -211,11 +235,11 @@ def discovery_reply(query, username, audit, terminal, threads=None):
     return reply, 0
 
 
-def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures):
+def serve(client, host_key, password, authorized_key, audit, runs):
     transport = paramiko.Transport(client)
     try:
         transport.add_server_key(host_key)
-        fixture = Fixture(password, authorized_key, audit, thread_fixtures)
+        fixture = Fixture(password, authorized_key, audit, runs)
         transport.start_server(server=fixture)
         channel = transport.accept(10)
         if channel is None or not fixture.command_ready.wait(5):
@@ -224,14 +248,14 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
         with channel.makefile("rb") as incoming:
             body = incoming.read(LIMIT + 1)
         assert len(body) <= LIMIT
-        threads = thread_fixtures.get(fixture.username)
+        threads = fixture.threads
         if fixture.is_thread_command:
             assert threads is not None and len(body) <= 16_384
             output, status = threads.run(body, audit), 0
             if fixture.username == "threads-loss" and json.loads(body)["action"] == "resume":
                 raise EOFError("simulated lost thread resume reply")
         else:
-            reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal, threads)
+            reply, status = discovery_reply(json.loads(body), fixture.username, audit, fixture.terminal, threads)
             output = json.dumps(reply).encode()
         channel.sendall(output + b"\n")
         channel.send_exit_status(status)
@@ -268,8 +292,7 @@ def main():
     password = secrets.token_hex(12)
     fingerprint = base64.b64encode(hashlib.sha256(host_key.asbytes()).digest()).decode().rstrip("=")
     log_lock = threading.Lock()
-    terminal = Terminal()
-    thread_fixtures = {name: ThreadFixture(args.state / name) for name in ("threads", "threads-ui", "threads-loss")}
+    runs = FixtureRuns(args.state)
 
     def audit(event, **details):
         with log_lock, (args.state / "audit.jsonl").open("a") as handle:
@@ -290,7 +313,7 @@ def main():
         while True:
             client, _ = listener.accept()
             threading.Thread(
-                target=serve, args=(client, host_key, password, authorized_key, audit, terminal, thread_fixtures), daemon=True
+                target=serve, args=(client, host_key, password, authorized_key, audit, runs), daemon=True
             ).start()
 
 
