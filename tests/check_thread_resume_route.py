@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
     hint.write_text(json.dumps({"version": 1, "socket": str(replacement), "engine": "0.4.96"}))
     hint.chmod(0o600)
     assert cli("engine", "status", "--json")["result"]["machine"]["route_for_new_sessions"] == str(replacement)
+    previous = {}
     for provider in ("codex", "claude"):
         thread, = saved(provider, "list", query=provider.title() + " fixture")["threads"]
         reviewed = dict(thread_id=thread["id"], folder=thread["folder"], executable=str(binary), socket=route)
@@ -116,5 +117,17 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
                 stop(observer)
         second = saved(provider, "resume", **reviewed)
         assert second == dict(first, created=False)
+        previous[provider] = (reviewed, first)
     assert rpc(replacement, "session.list", {}) == []
+    fresh = cli("engine", "status", "--json")["result"]["machine"]["route_for_new_sessions"]
+    assert fresh == str(replacement)
+    for provider, (reviewed, first) in previous.items():
+        new_review = dict(reviewed, socket=fresh)
+        resumed = saved(provider, "resume", **new_review)
+        assert resumed["created"] and resumed["pane_id"] != first["pane_id"]
+        other, = rpc(fresh, "pane.list", {"session": resumed["session_id"]})
+        assert other["id"] == resumed["pane_id"] and not other["ended"]
+        assert saved(provider, "resume", **new_review) == dict(resumed, created=False)
+        assert saved(provider, "resume", **reviewed) == dict(first, created=False)
+    print("A fresh review on the replacement daemon created a separate PTY for each provider and preserved both original PTYs.")
     print("Both providers created and reused their reviewed PTY on the original daemon after the default moved.")
