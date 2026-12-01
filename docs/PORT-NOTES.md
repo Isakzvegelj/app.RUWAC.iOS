@@ -230,3 +230,22 @@ acknowledged SSH requests were limited to discovery and capture.
 | --- | --- | --- | --- |
 | iPhone 17 Pro | 21 passed | 8 passed | `TestResults/20261130T010007Z.xcresult` |
 | iPad Pro 13-inch (M5) | 21 passed | 8 passed | `WindowPane-iPad/TestResults/20261130T010315Z.xcresult` |
+
+After both simulator runs complete successfully, check the two result bundles
+before recording SSH fixture qualification. Run from the repository root.
+
+```sh
+python3 ops/verify_fixture_results.py --iphone phone.xcresult --ipad tablet.xcresult
+```
+
+Run the verifier from the checkout being qualified. Each device family must report one pass for each case declared in SavedSSHTransportTests and SSHDiscoveryNavigationTests. A skipped case, a missing pass, or a bundle from the wrong family fails the check. Real-daemon interoperability and physical-device operation require separate evidence.
+
+On an assigned Mac with Xcode, XcodeGen, and the Python SSH fixture dependencies installed, run both simulator lanes from the reviewed Git commit. Provide the UDIDs of an available iPhone and iPad and a new private evidence directory.
+
+```sh
+python3 ops/verify-simulators.py .artifacts/cockpit-run --commit "$(git rev-parse HEAD)" --iphone "$PHONE_UDID" --ipad "$TABLET_UDID"
+```
+
+The runner extracts the commit, checks the generated package lock, starts an independent loopback fixture for each lane, and records the Xcode results, hashes, device identity and required case passes in `receipt.json`. A failed run preserves the available evidence.
+
+Both simulator lanes require each SSH fixture, host navigation and host catalog XCTest to pass exactly once. When the source includes the phone SSH key suite, both lanes also require its Keychain cases. The standalone fixture verifier checks the SSH fixture suites only.

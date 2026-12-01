@@ -24,6 +24,8 @@ final class HostNavigationTests: XCTestCase {
         let fullscreenOutput = app.staticTexts["fullscreen-snapshot-output"]
         XCTAssertEqual(fullscreenOutput.label, original)
 
+        app.buttons["fullscreen-refresh"].tap()
+        XCTAssertTrue(exit.waitForExistence(timeout: 8))
         app.buttons["fullscreen-terminal-options"].tap()
         app.buttons["Turn terminal colors on"].tap()
         XCTAssertEqual(fullscreenOutput.label, original)

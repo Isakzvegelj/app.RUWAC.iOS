@@ -4,7 +4,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
     func testFirstUseVerifiesThenShowsReadOnlyPaneOutput() throws {
         let fixture = try Fixture.read()
-        let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "fixture")
+        let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "refresh-ui")
         let discover = app.buttons["Discover Sessions"]
         XCTAssertTrue(discover.waitForExistence(timeout: 8))
         discover.tap()
@@ -39,16 +39,24 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         running.tap()
         try signIn(app, password: fixture.password)
         let output = app.staticTexts["snapshot-output"]
-        XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH running pane output")
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
         XCTAssertTrue(app.staticTexts["Live snapshot · Read-only"].exists)
-        app.buttons["Terminal options"].tap()
-        app.buttons["Turn terminal colors off"].tap()
+        let autoRefresh = app.switches["Auto-refresh output"]
+        XCTAssertTrue(autoRefresh.waitForExistence(timeout: 8))
+        let beforePause = output.label
+        let autoRefreshControl = autoRefresh.switches.firstMatch
+        if autoRefreshControl.exists { autoRefreshControl.tap() } else { autoRefresh.tap() }
+        XCTAssertTrue(waitForReadOnlyCapture(output, after: beforePause))
+        let options = app.buttons["inline-terminal-options"]
+        options.tap()
+        let disableColors = app.buttons["Turn terminal colors off"]
+        XCTAssertTrue(disableColors.waitForExistence(timeout: 8))
+        disableColors.tap()
+        let beforeRefresh = output.label
         app.buttons["Refresh"].tap()
-        XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH running pane output")
-        app.buttons["Terminal options"].tap()
-        XCTAssertTrue(app.buttons["Turn terminal colors on"].exists)
+        XCTAssertTrue(waitForReadOnlyCapture(output, after: beforeRefresh))
+        options.tap()
+        XCTAssertTrue(app.buttons["Turn terminal colors on"].waitForExistence(timeout: 8))
     }
 
     @MainActor
@@ -88,6 +96,12 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(output.label.contains("Enter receipts 0"))
         confirmation.tap()
         XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
+    }
+
+    private func waitForReadOnlyCapture(_ element: XCUIElement, after previous: String) -> Bool {
+        let update = NSPredicate(format: "label != %@ AND label CONTAINS %@", previous, "Read-only capture")
+        let changed = XCTNSPredicateExpectation(predicate: update, object: element)
+        return XCTWaiter.wait(for: [changed], timeout: 12) == .completed
     }
 
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
@@ -229,5 +243,50 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
             }
             return try JSONDecoder().decode(Self.self, from: Data(raw.utf8))
         }
+    }
+}
+
+extension SSHDiscoveryNavigationTests {
+    @MainActor
+    func testManualRefreshUpdatesFullscreenWhileAutomaticRefreshIsPaused() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "interactive")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let toggle = app.switches["Auto-refresh output"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        let inline = app.staticTexts["snapshot-output"]
+        let previous = inline.label
+        if toggle.switches.firstMatch.exists { toggle.switches.firstMatch.tap() } else { toggle.tap() }
+        func waitForNextCapture(_ element: XCUIElement, after label: String) {
+            let update = NSPredicate(format: "label != %@ AND label CONTAINS %@", label, "Live tick")
+            let changed = XCTNSPredicateExpectation(predicate: update, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+        }
+        waitForNextCapture(inline, after: previous)
+        app.buttons["Fullscreen terminal"].tap()
+        let output = app.staticTexts["fullscreen-snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Live tick"))
+        let before = output.label
+        let paused = app.staticTexts["Auto-refresh paused · Connected"].firstMatch
+        XCTAssertTrue(paused.waitForExistence(timeout: 8))
+        let refresh = app.buttons["fullscreen-refresh"]
+        XCTAssertTrue(refresh.isEnabled)
+        refresh.tap()
+        waitForNextCapture(output, after: before)
+        XCTAssertTrue(paused.exists)
+        let after = output.label
+        app.buttons["Exit fullscreen"].tap()
+        XCTAssertTrue(inline.waitForExistence(timeout: 8))
+        XCTAssertEqual(inline.label, after)
     }
 }

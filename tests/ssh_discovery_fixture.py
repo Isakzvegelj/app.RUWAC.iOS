@@ -71,7 +71,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        allowed = username in {USERNAME, "refresh-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
         if username == "live-paste":
             allowed = REVIEWED_PANE is not None
         if username == "live-pty":
@@ -152,6 +152,8 @@ class Terminal:
         with self.lock:
             count = self.captures.get(username, 0) + 1
             self.captures[username] = count
+            if username == "refresh-ui":
+                return f"SSH running pane output\nRead-only capture {count}"
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
             return f"SSH running pane output\nLive tick {count}\nPaste receipts {self.pasted.get(username, 0)}\nEnter receipts {self.entered.get(username, 0)}"
@@ -209,7 +211,7 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             return reply, 1
         ended = pane == ENDED_PANE
         text = "SSH saved pane output" if ended else "SSH running pane output"
-        if pane == RUNNING_PANE and username in INTERACTIVE:
+        if pane == RUNNING_PANE and (username in INTERACTIVE or username == "refresh-ui"):
             text = terminal.capture(username)
         format = params.get("format", "plain")
         if format == "ansi":

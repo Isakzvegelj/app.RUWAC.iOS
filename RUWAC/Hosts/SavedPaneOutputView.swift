@@ -52,7 +52,8 @@ struct SavedPaneOutputView: View {
         Group {
             if let snapshot {
                 SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $colors,
-                                     refresh: refresh, statusOverride: outputStatus, canFollow: true)
+                                     refresh: refresh, statusOverride: outputStatus, canFollow: true,
+                                     canRefreshFullscreen: credential != nil)
                     .safeAreaInset(edge: .bottom, spacing: 0) { controls }
             } else if credential != nil {
                 ProgressView("Loading Pane Output…")
