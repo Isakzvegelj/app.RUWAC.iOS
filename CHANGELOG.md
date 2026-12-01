@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.2.14i4 - 2026-12-01 - ios
+- Refresh pane output in fullscreen without restarting automatic polling.
+- Edit or remove saved hosts, and verify a pinned SSH route before signing in.
+- Recheck the reviewed foreground folder before sending terminal input.
+- Record exact-source iPhone and iPad results with isolated SSH fixtures and final bundle checksums.
 - Recheck the reviewed project folder before opening or reusing a saved Codex or Claude thread.
 - Add reviewed paste without Enter, preserve the draft if delivery is uncertain, and show when Enter was withheld.
 
