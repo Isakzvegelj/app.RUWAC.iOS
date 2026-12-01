@@ -10,6 +10,7 @@ struct SavedPaneOutputView: View {
 
     @Environment(PaneTranscripts.self) private var paneTranscripts
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.connectionTabActive) private var tabActive
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
@@ -115,6 +116,9 @@ struct SavedPaneOutputView: View {
             if phase != .active { transcriptReview = nil }
             if phase == .background { suspendDictation() }
         }
+        .onChange(of: tabActive) { _, active in
+            if !active { suspendDictation() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
             dictation.handleInterruption($0)
         }
@@ -188,18 +192,18 @@ struct SavedPaneOutputView: View {
 
     private var canReviewDictation: Bool {
         transcriptReview == nil && credential != nil && job?.acceptsInput == true && snapshot?.ended == false &&
-        pending == nil && deliveryNotice == nil && !confirming && !passwordPrompt && scenePhase == .active
+        pending == nil && deliveryNotice == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
     private func reviewDictationTarget(_ review: UUID) async {
         defer { if transcriptReview == review { transcriptReview = nil } }
-        guard let target = job, let credential, dictation.phase == .idle, scenePhase == .active else { return }
+        guard let target = job, let credential, dictation.phase == .idle, tabActive, scenePhase == .active else { return }
         let recording = dictation
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
         do {
             try await client.verify(target, session: session, pane: terminal.pane)
             try Task.checkCancellation()
-            guard transcriptReview == review, scenePhase == .active, recording === dictation,
+            guard transcriptReview == review, tabActive, scenePhase == .active, recording === dictation,
                   job == target, snapshot?.ended == false else { return }
             dictationNotice = nil
             if recording.transcript.isEmpty {
