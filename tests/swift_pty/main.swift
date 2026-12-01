@@ -53,6 +53,17 @@ func exerciseClient() async throws {
 
     try await client.submit(.text("界 e\u{301}\nsecond line"), to: reviewed, session: chosen, pane: pane)
     try await client.submit(.key(.left), to: reviewed, session: chosen, pane: pane)
+    #if VERIFY_SEPARATE_PASTE
+    guard let path = env["RUWAC_REVIEWED_RECEIPT"] else { throw FixtureError.missingSetup }
+    try await client.submit(.text("separate draft", sendEnter: false), to: reviewed, session: chosen, pane: pane)
+    let beforeEnter = Data("\u{1B}[200~界 e\u{301}\nsecond line\u{1B}[201~\r\u{1B}[D\u{1B}[200~separate draft\u{1B}[201~".utf8)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while try Data(contentsOf: URL(fileURLWithPath: path)) != beforeEnter {
+        guard ContinuousClock.now < deadline else { throw FixtureError.unexpectedDispatch }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    try await client.submit(.key(.enter), to: reviewed, session: chosen, pane: pane)
+    #endif
     let current = try await client.terminalJob(session: chosen, pane: pane)
     guard current == reviewed else { throw FixtureError.replacedProcess }
 }
