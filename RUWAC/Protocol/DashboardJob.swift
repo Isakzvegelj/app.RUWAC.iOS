@@ -36,6 +36,9 @@ struct DashboardJob: Decodable, Identifiable {
         if let foreground {
             guard let fresh = current.foreground, foreground == fresh,
                   foreground.command.utf8.elementsEqual(fresh.command.utf8) else { throw DashboardError.selectionChanged }
+        } else if provider != nil, let fresh = current.foreground,
+                  !processName.utf8.elementsEqual(fresh.command.utf8) {
+            throw DashboardError.selectionChanged
         }
     }
 

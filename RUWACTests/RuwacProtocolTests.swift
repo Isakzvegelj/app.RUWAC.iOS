@@ -66,6 +66,10 @@ struct RuwacProtocolTests {
                             job(command: "agent-e\u{301}")] {
             #expect(throws: DashboardError.selectionChanged) { try row.verifySelection(replacement) }
         }
+        let legacy = DashboardJob(pane: "p", window: "w", session: "s", sessionName: "Station", windowName: "Build",
+                                  pid: nil, started: nil, ended: false, command: "codex", foreground: nil)
+        try legacy.verifySelection(job(command: "codex"))
+        #expect(throws: DashboardError.selectionChanged) { try legacy.verifySelection(job(command: "sh")) }
     }
 
     @Test func dashboardExplainsWhenInventoryExceedsCapacity() async {
