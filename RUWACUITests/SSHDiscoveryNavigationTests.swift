@@ -168,13 +168,12 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
     @MainActor
     private func openSavedHost(fixture: Fixture, fingerprint: String, username: String) throws -> XCUIApplication {
-        let scoped = username + "@" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
-            "username": scoped, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
+            "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
             "socket": "/fixture/socket path",
         ]
-        let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])
+        let data = try scopedCatalog([host])
         let app = XCUIApplication()
         app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
@@ -199,6 +198,16 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         field.tap()
         field.typeText(password)
         app.buttons["Sign In"].tap()
+    }
+
+    private func scopedCatalog(_ hosts: [[String: Any]]) throws -> Data {
+        let run = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let scoped = hosts.map { host in
+            var value = host
+            if let username = host["username"] as? String { value["username"] = username + "@" + run }
+            return value
+        }
+        return try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": scoped])
     }
 
     private struct Fixture: Decodable {
