@@ -46,7 +46,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        dictation.phase == .idle && dictation.transcript.isEmpty && snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
+        transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty && snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
     }
 
     var body: some View {
@@ -92,7 +92,7 @@ struct SavedPaneOutputView: View {
         }
         .task(id: transcriptReview) {
             guard let transcriptReview else { return }
-            await addReviewedTranscript(transcriptReview)
+            await reviewDictationTarget(transcriptReview)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { transcriptReview = nil }
@@ -127,15 +127,14 @@ struct SavedPaneOutputView: View {
         case .idle where dictation.transcript.isEmpty:
             Button("Dictate", systemImage: "mic") {
                 dictationNotice = nil
-                Task { await dictation.start() }
+                transcriptReview = UUID()
             }
-            .disabled(pending != nil || scenePhase != .active)
+            .disabled(!canReviewDictation)
         case .idle:
             Button("Add to Draft", systemImage: "text.append") {
                 transcriptReview = UUID()
             }
-            .disabled(transcriptReview != nil || job == nil || credential == nil || scenePhase != .active)
-            if transcriptReview != nil { ProgressView("Checking terminal…") }
+            .disabled(!canReviewDictation)
             Button("Discard Transcript", role: .destructive) {
                 transcriptReview = nil
                 dictationNotice = nil
@@ -150,6 +149,7 @@ struct SavedPaneOutputView: View {
             ProgressView("Finishing Dictation…")
             Button("Cancel Dictation") { dictation.cancel() }
         }
+        if transcriptReview != nil && dictation.phase == .idle { ProgressView("Checking terminal…") }
         if !dictation.transcript.isEmpty {
             Text(verbatim: dictation.transcript)
                 .font(.callout)
@@ -162,9 +162,14 @@ struct SavedPaneOutputView: View {
         if let dictationNotice { Text(dictationNotice).font(.footnote) }
     }
 
-    private func addReviewedTranscript(_ review: UUID) async {
+    private var canReviewDictation: Bool {
+        transcriptReview == nil && credential != nil && job?.acceptsInput == true && snapshot?.ended == false &&
+        pending == nil && !confirming && !passwordPrompt && scenePhase == .active
+    }
+
+    private func reviewDictationTarget(_ review: UUID) async {
         defer { if transcriptReview == review { transcriptReview = nil } }
-        guard let target = job, let credential, scenePhase == .active else { return }
+        guard let target = job, let credential, dictation.phase == .idle, scenePhase == .active else { return }
         let recording = dictation
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
         do {
@@ -173,9 +178,13 @@ struct SavedPaneOutputView: View {
             guard transcriptReview == review, scenePhase == .active, recording === dictation,
                   job == target, snapshot?.ended == false else { return }
             try PaneTranscripts.verifyTarget(host: host, reviewed: target, current: current)
-            draft = try PaneSpeechText.append(recording.transcript, to: draft)
-            recording.discardTranscript()
             dictationNotice = nil
+            if recording.transcript.isEmpty {
+                await recording.start()
+            } else {
+                draft = try PaneSpeechText.append(recording.transcript, to: draft)
+                recording.discardTranscript()
+            }
         } catch {
             if transcriptReview == review && !Task.isCancelled { dictationNotice = error.localizedDescription }
         }
