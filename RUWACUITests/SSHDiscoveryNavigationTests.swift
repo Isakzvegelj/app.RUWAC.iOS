@@ -153,6 +153,28 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testRemovingActiveBookmarkReturnsToTheOtherOpenConnection() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint,
+                                    username: "interactive", secondHost: true)
+        app.buttons["Connection Tabs"].tap()
+        app.buttons["open-host-second-fixture"].tap()
+        let remove = app.buttons["remove-saved-host"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        remove.tap()
+        let alert = app.alerts["Remove Saved Host?"]
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["host-tab-second-fixture"].isSelected)
+        remove.tap()
+        alert.buttons["Remove Host"].tap()
+        XCTAssertTrue(app.buttons["Discover Sessions"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Connection Tabs"].exists)
+        app.buttons["Discover Sessions"].tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "interactive@127.0.0.1")).firstMatch.exists)
+    }
+
+    @MainActor
     func testSwitchHostsKeepsPaneNavigationAndUnsentDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint,
@@ -172,7 +194,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         draft.tap()
         draft.typeText("unsent tab draft")
         app.buttons["Connection Tabs"].tap()
-        let second = app.buttons["SSH fixture host · fixture@127.0.0.1:\(fixture.port)"]
+        let second = app.buttons["open-host-second-fixture"]
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         second.tap()
         XCTAssertTrue(app.buttons["host-tab-second-fixture"].waitForExistence(timeout: 8))
@@ -225,7 +247,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let commit = app.buttons["Import Hosts"]
         XCTAssertTrue(commit.waitForExistence(timeout: 8))
         commit.tap()
-        let saved = app.staticTexts[secondHost ? "\(username)@127.0.0.1:\(fixture.port)" : "SSH fixture host"]
+        let saved = app.descendants(matching: .any).matching(identifier: "saved-host-ssh-fixture").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 8))
         saved.tap()
         return app

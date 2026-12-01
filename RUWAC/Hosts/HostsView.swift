@@ -9,11 +9,13 @@ struct HostsView: View {
 
     private enum Sheet: Identifiable {
         case add
+        case edit(SavedHost)
         case review(HostImportReview)
 
         var id: String {
             switch self {
             case .add: "add"
+            case .edit(let host): "edit-\(host.id)"
             case .review(let review): review.id.uuidString
             }
         }
@@ -26,6 +28,8 @@ struct HostsView: View {
     @State private var choosingFile = false
     @State private var readingFile = false
     @State private var importError: String?
+    @State private var removal: SavedHost?
+    @State private var removalError: String?
 
     var body: some View {
         NavigationSplitView {
@@ -46,6 +50,7 @@ struct HostsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .accessibilityIdentifier("saved-host-" + host.id)
                         }
                     }
                     if readingFile { ProgressView("Reading host JSON…") }
@@ -73,7 +78,9 @@ struct HostsView: View {
                     if let host = catalog.hosts.first(where: { $0.id == id }) {
                         let active = selection == .saved(id)
                         NavigationStack {
-                            SavedHostConnectionView(host: host, catalog: catalog)
+                            SavedHostConnectionView(host: host, catalog: catalog,
+                                                    editHost: { sheet = .edit(host) },
+                                                    removeHost: { removal = host })
                         }
                         .id(HostTabIdentity(host))
                         .environment(\.connectionTabActive, active)
@@ -112,12 +119,29 @@ struct HostsView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .add:
-                AddHostView(save: catalog.add)
+                HostEditorView(save: catalog.add)
+            case .edit(let host):
+                HostEditorView(original: host) { try catalog.update($0, replacing: host) }
             case .review(let review):
                 HostImportReviewView(plan: review.plan) { approved in
                     try catalog.commit(review, approveCorrections: approved)
                 }
             }
+        }
+        .alert("Remove Saved Host?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { host in
+            Button("Remove Host", role: .destructive) { remove(host) }
+            Button("Cancel", role: .cancel) { removal = nil }
+        } message: { host in
+            Text("Remove the saved bookmark for \(host.name) from this device?")
+        }
+        .alert("Couldn’t Remove Host", isPresented: Binding(
+            get: { removalError != nil }, set: { if !$0 { removalError = nil } }
+        )) {
+            Button("OK") { removalError = nil }
+        } message: {
+            Text(removalError ?? "")
         }
         .alert("Couldn’t Import Hosts", isPresented: Binding(
             get: { importError != nil }, set: { if !$0 { importError = nil } }
@@ -146,6 +170,7 @@ struct HostsView: View {
             Menu {
                 ForEach(catalog.hosts) { host in
                     Button(titles[host.id] ?? host.name) { selection = .saved(host.id) }
+                        .accessibilityIdentifier("open-host-" + host.id)
                 }
                 Divider()
                 Button("Close Current Tab", systemImage: "xmark") {
@@ -164,6 +189,16 @@ struct HostsView: View {
     private var selectedSavedHost: SavedHost? {
         guard case .saved(let id) = selection else { return nil }
         return catalog.hosts.first { $0.id == id }
+    }
+
+    private func remove(_ host: SavedHost) {
+        do {
+            try catalog.remove(host)
+            let neighbor = openHosts.close(host.id)
+            if selection == .saved(host.id) { selection = neighbor.map { .saved($0) } }
+        } catch {
+            removalError = error.localizedDescription
+        }
     }
 
     private func chooseFile() {
