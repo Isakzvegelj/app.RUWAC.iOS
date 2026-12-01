@@ -209,3 +209,5 @@ The check requires successful results for all seven synthetic SSH fixture
 cases on each device family. A skipped suite, a filtered-out mandatory case,
 or a bundle from the wrong family fails the check. Real-daemon interoperability
 and physical-device operation require separate evidence.
+
+The result verifier requires an individual pass on each device for every declared case in SavedSSHTransportTests and SSHDiscoveryNavigationTests in the checkout being qualified. Run the verifier from that checkout so new cockpit cases enter the required set.

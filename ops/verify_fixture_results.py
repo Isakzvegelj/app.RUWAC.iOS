@@ -3,6 +3,8 @@
 import argparse
 from collections import defaultdict
 import json
+from pathlib import Path
+import re
 import subprocess
 from uuid import UUID
 
@@ -18,7 +20,20 @@ REQUIRED = {
 }
 
 
-def check_lane(family, summary, report):
+def required_cases(root):
+    cases = set(REQUIRED)
+    for target, suite in (("RUWACTests", "SavedSSHTransportTests"),
+                          ("RUWACUITests", "SSHDiscoveryNavigationTests")):
+        path = root / target / f"{suite}.swift"
+        source = path.read_text()
+        names = re.findall(r"^\s*(?:@MainActor\s+)?func\s+(test\w+)\s*\(\s*\)", source, re.M)
+        if not names or not re.search(rf"\bclass\s+{suite}\s*:\s*XCTestCase\b", source):
+            raise ValueError(f"No fixture XCTest cases found in {path.name}")
+        cases.update(f"{suite}/{name}" for name in names)
+    return cases
+
+
+def check_lane(family, summary, report, required):
     if summary.get("result") != "Passed" or any(
         summary.get(key) != 0 for key in ("failedTests", "skippedTests", "expectedFailures")
     ):
@@ -35,7 +50,7 @@ def check_lane(family, summary, report):
         if node["nodeType"] == "Test Case":
             key = node["nodeIdentifier"].removesuffix("()")
             outcomes[key].append(node["result"])
-    for key in sorted(REQUIRED):
+    for key in sorted(required):
         if outcomes[key] != ["Passed"]:
             raise ValueError(f"{family} requires exactly one passing result for {key}")
     return identifier
@@ -56,13 +71,14 @@ def main():
     args = parser.parse_args()
     devices = set()
     try:
+        required = required_cases(Path(__file__).resolve().parents[1])
         for family, bundle in (("iPhone", args.iphone), ("iPad", args.ipad)):
-            devices.add(check_lane(family, read_result(bundle, "summary"), read_result(bundle, "tests")))
+            devices.add(check_lane(family, read_result(bundle, "summary"), read_result(bundle, "tests"), required))
         if len(devices) != 2:
             raise ValueError("Both runs reported the same simulator ID")
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Fixture qualification failed: {error}\n")
-    print(f"Verified {len(REQUIRED)} mandatory SSH fixture tests on each simulator family.")
+    print(f"Verified {len(required)} mandatory SSH fixture tests on each simulator family.")
 
 
 if __name__ == "__main__":
