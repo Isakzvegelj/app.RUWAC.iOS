@@ -14,7 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_FILES = [ROOT / "RUWAC/TerminalOutput.swift", ROOT / "RUWAC/Hosts/SavedHost.swift",
              *sorted((ROOT / "RUWAC/Protocol").glob("*.swift"))]
 MODEL_SUITES = ["RuwacProtocolTests", "TerminalOutputTests"]
-for model, suite in [("PaneAudioFocus.swift", "PaneAudioFocusTests"), ("Hosts/PaneSpeechDraft.swift", "PaneDictationTests")]:
+for model, suite in [
+    ("PaneAudioFocus.swift", "PaneAudioFocusTests"),
+    ("Hosts/PaneSpeechDraft.swift", "PaneDictationTests"),
+    ("Hosts/OpenHostTabs.swift", "OpenHostTabsTests"),
+]:
     path = ROOT / "RUWAC" / model
     if path.exists():
         APP_FILES.append(path)
