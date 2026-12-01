@@ -102,3 +102,12 @@ enum TerminalInputError: LocalizedError, Equatable {
         }
     }
 }
+
+extension TerminalInputError {
+    var requiresDraftInspection: Bool {
+        switch self {
+        case .targetChanged, .processReplaced, .invalidDraft: false
+        default: true
+        }
+    }
+}
