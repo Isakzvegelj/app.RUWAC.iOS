@@ -1,0 +1,89 @@
+import importlib.util
+import json
+from pathlib import Path
+import sqlite3
+from contextlib import closing
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SOURCE = Path(__file__).resolve().parents[1] / "RUWAC/Resources/saved-threads.py"
+spec = importlib.util.spec_from_file_location("saved_threads", SOURCE)
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+
+
+class ThreadMetadataBoundaries(unittest.TestCase):
+    def test_codex_title_at_first_complete_tail_record(self):
+        identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        record = json.dumps({"id": identity, "thread_name": "Current name"}).encode() + b"\n"
+        with tempfile.TemporaryDirectory(dir=".") as scratch, patch.object(helper, "CODEX_TITLE_BYTES", len(record)):
+            home = Path(scratch)
+            path = home / "session_index.jsonl"
+            path.write_bytes(b"older entry\n" + record)
+            self.assertEqual(helper.codex_titles(home), {identity: "Current name"})
+            path.write_bytes(b"partial entry" + record)
+            self.assertEqual(helper.codex_titles(home), {})
+
+    def test_unavailable_codex_title_index_still_returns_database_rows(self):
+        identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        with tempfile.TemporaryDirectory(dir=".") as scratch, patch.dict(helper.os.environ, CODEX_HOME=scratch):
+            home = Path(scratch)
+            (home / "session_index.jsonl").touch()
+            with closing(sqlite3.connect(home / "state_5.sqlite")) as db, db:
+                db.execute("CREATE TABLE threads(id, title, cwd, updated_at, archived, source)")
+                db.execute("INSERT INTO threads VALUES(?,?,?,?,?,?)",
+                           (identity, "SQLite title", str(home.resolve()), 1, 0, "cli"))
+            with patch.object(Path, "open", side_effect=FileNotFoundError):
+                page = helper.listing({"query": "SQLite title"}, "codex")
+            self.assertEqual([row["id"] for row in page["threads"]], [identity])
+            self.assertTrue(page["threads"][0]["resumable"])
+
+    def metadata(self, content):
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            file = Path(scratch) / "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jsonl"
+            file.write_bytes(content)
+            budget = [131072]
+            result = helper.claude_metadata(file, {"customTitle": "Old", "projectPath": "/old",
+                                                    "isSidechain": False}, budget)
+            self.assertEqual(budget[0], max(0, 131072 - len(content)))
+            return result
+
+    def test_adjacent_slice_preserves_a_complete_folder_change(self):
+        head = b" " * 65535 + b"\n"
+        tail = json.dumps({"cwd": "/new project"}).encode() + b"\n"
+        self.assertEqual(self.metadata(head + tail)["folder"], "/new project")
+
+    def test_complete_metadata_record_can_cross_the_former_split(self):
+        record = b'{"cwd":"/split"}\n'
+        self.assertEqual(self.metadata(b" " * 65529 + b"\n" + record)["folder"], "/split")
+
+    def test_separated_tail_keeps_first_complete_sidechain_marker(self):
+        tail = b'{"isSidechain":true}\n'.ljust(65535, b" ")
+        self.assertIsNone(self.metadata(b" " * 72000 + b"\n" + tail))
+
+    def test_partial_json_suffix_cannot_override_a_reviewed_folder(self):
+        # The suffix parses as standalone JSON. The non-newline boundary makes it part of another line.
+        tail = b'{"cwd":"/partial"}\n'.ljust(65535, b" ")
+        self.assertEqual(self.metadata(b" " * 72000 + b"x" + tail)["folder"], "/old")
+
+    def test_listing_uses_the_folder_from_the_complete_transcript_record(self):
+        identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            config = Path(scratch).resolve()
+            project = config / "projects" / "fixture"
+            current = config / "Current project"
+            previous = config / "Previous project"
+            project.mkdir(parents=True)
+            current.mkdir()
+            previous.mkdir()
+            (project / "sessions-index.json").write_text(json.dumps({"entries": [
+                {"sessionId": identity, "customTitle": "Reviewed thread", "projectPath": str(previous), "isSidechain": False}
+            ]}))
+            transcript = project / (identity + ".jsonl")
+            record = json.dumps({"sessionId": identity, "cwd": str(current)}).encode() + b"\n"
+            transcript.write_bytes(b" " * 65529 + b"\n" + record)
+            with patch.dict(helper.os.environ, CLAUDE_CONFIG_DIR=str(config)):
+                row, = helper.listing({"query": "Reviewed thread"}, "claude")["threads"]
+                self.assertEqual((row["folder"], row["resumable"]), (str(current), True))
+                self.assertFalse(helper.listing({"query": str(previous)}, "claude")["threads"])
