@@ -34,6 +34,29 @@ struct OutputSubscription: Sendable {
     }
 }
 
+struct OutputRefreshSchedule {
+    private var updates: AsyncThrowingStream<OutputSubscription.Refresh, any Error>.Iterator?
+    let eventDelay: Duration
+    let pollingInterval: Duration
+
+    init(_ subscription: OutputSubscription?, eventDelay: Duration = .milliseconds(250), pollingInterval: Duration = .seconds(2)) {
+        updates = subscription?.refreshes.makeAsyncIterator()
+        self.eventDelay = eventDelay
+        self.pollingInterval = pollingInterval
+    }
+
+    mutating func wait() async throws {
+        try Task.checkCancellation()
+        if (try? await updates?.next()) != nil {
+            try await Task.sleep(for: eventDelay)
+        } else {
+            // An unsupported or disconnected event stream switches permanently to polling.
+            updates = nil
+            try await Task.sleep(for: pollingInterval)
+        }
+    }
+}
+
 struct OutputEventDecoder {
     static let maximumPayload = 4096
 

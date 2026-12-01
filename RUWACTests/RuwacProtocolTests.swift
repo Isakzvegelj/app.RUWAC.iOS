@@ -3,47 +3,6 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
-    @Test(.timeLimit(.minutes(1)))
-    func silentSubscriptionStillRequestsOutputAndCancelsTheListener() async throws {
-        let (events, remote) = AsyncStream<UInt64>.makeStream()
-        let subscription = OutputSubscription(checkInterval: .milliseconds(20)) { observed in
-            for await revision in events { observed(revision) }
-        }
-        defer { subscription.cancel() }
-        var updates = subscription.refreshes.makeAsyncIterator()
-        #expect(try await updates.next() == .connectivityCheck)
-        remote.yield(7)
-        var receivedRevision = false
-        while let update = try await updates.next() {
-            if update == .revision(7) {
-                receivedRevision = true
-                break
-            }
-        }
-        #expect(receivedRevision)
-        subscription.cancel()
-        for try await _ in subscription.refreshes {}
-        if case .terminated = remote.yield(8) {} else { Issue.record("The cancelled listener still accepts revisions.") }
-    }
-
-    @Test func outputEventsRequireACorrelatedAcknowledgmentAndIncreasingRevisions() throws {
-        var decoder = OutputEventDecoder(requestID: "subscription")
-        let wrongAck = #"{"version":0,"id":"wrong","result":{"subscribed":true,"revision":4}}"#
-        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(wrongAck.utf8)) }
-        let unaccepted = #"{"version":0,"id":"subscription","result":{"subscribed":false,"revision":4}}"#
-        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(unaccepted.utf8)) }
-        let ack = #"{"version":0,"id":"subscription","result":{"subscribed":true,"revision":4}}"#
-        #expect(try decoder.receive(Data(ack.utf8)) == 4)
-        let duplicate = #"{"version":0,"event":"state.changed","revision":4}"#
-        #expect(try decoder.receive(Data(duplicate.utf8)) == nil)
-        let update = #"{"version":0,"event":"state.changed","revision":7}"#
-        #expect(try decoder.receive(Data(update.utf8)) == 7)
-        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(duplicate.utf8)) }
-        let incompatible = #"{"version":1,"event":"state.changed","revision":8}"#
-        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(incompatible.utf8)) }
-        #expect(decoder.revision == 7)
-    }
-
     @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
         let utf8 = Data("界".utf8)
         let frame = try ProtocolFrame.encode(utf8)
@@ -171,5 +130,60 @@ private struct ReplyStub: RuwacTransport {
         let id = try #require(requestObject["id"] as? String)
         let response = try reply(requestObject).replacingOccurrences(of: "REQUEST", with: id)
         return try ProtocolFrame.encode(Data(response.utf8))
+    }
+}
+
+extension RuwacProtocolTests {
+    @Test(.timeLimit(.minutes(1)))
+    func silentSubscriptionStillRequestsOutputAndCancelsTheListener() async throws {
+        let (events, remote) = AsyncStream<UInt64>.makeStream()
+        let subscription = OutputSubscription(checkInterval: .milliseconds(20)) { observed in
+            for await revision in events { observed(revision) }
+        }
+        defer { subscription.cancel() }
+        var updates = subscription.refreshes.makeAsyncIterator()
+        #expect(try await updates.next() == .connectivityCheck)
+        remote.yield(7)
+        var receivedRevision = false
+        while let update = try await updates.next() {
+            if update == .revision(7) {
+                receivedRevision = true
+                break
+            }
+        }
+        #expect(receivedRevision)
+        subscription.cancel()
+        for try await _ in subscription.refreshes {}
+        if case .terminated = remote.yield(8) {} else { Issue.record("The cancelled listener still accepts revisions.") }
+    }
+
+    @Test func outputEventsRequireACorrelatedAcknowledgmentAndIncreasingRevisions() throws {
+        var decoder = OutputEventDecoder(requestID: "subscription")
+        let wrongAck = #"{"version":0,"id":"wrong","result":{"subscribed":true,"revision":4}}"#
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(wrongAck.utf8)) }
+        let unaccepted = #"{"version":0,"id":"subscription","result":{"subscribed":false,"revision":4}}"#
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(unaccepted.utf8)) }
+        let ack = #"{"version":0,"id":"subscription","result":{"subscribed":true,"revision":4}}"#
+        #expect(try decoder.receive(Data(ack.utf8)) == 4)
+        let duplicate = #"{"version":0,"event":"state.changed","revision":4}"#
+        #expect(try decoder.receive(Data(duplicate.utf8)) == nil)
+        let update = #"{"version":0,"event":"state.changed","revision":7}"#
+        #expect(try decoder.receive(Data(update.utf8)) == 7)
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(duplicate.utf8)) }
+        let incompatible = #"{"version":1,"event":"state.changed","revision":8}"#
+        #expect(throws: WireError.invalidReply) { try decoder.receive(Data(incompatible.utf8)) }
+        #expect(decoder.revision == 7)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func disconnectedEventsKeepProvidingPollingRefreshes() async throws {
+        let subscription = OutputSubscription { _ in throw WireError.invalidFrame }
+        defer { subscription.cancel() }
+        var schedule = OutputRefreshSchedule(subscription, eventDelay: .zero, pollingInterval: .milliseconds(10))
+        let clock = ContinuousClock()
+        let start = clock.now
+        try await schedule.wait()
+        try await schedule.wait()
+        #expect(start.duration(to: clock.now) >= .milliseconds(20))
     }
 }

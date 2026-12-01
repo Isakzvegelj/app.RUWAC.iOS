@@ -25,7 +25,7 @@ from thread_daemon_fixture import ThreadFixture
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "output-events", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
+INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -55,27 +55,11 @@ PANES = [
 ]
 
 
-def relay_request(command):
-    fields = shlex.split(command.decode())
-    if len(fields) != 7 or fields[:4] != ["exec", "python3", "-u", "-c"] or fields[5] != SOCKET:
-        return None
-    source = (Path(__file__).resolve().parents[1] / "RUWAC/Protocol/OutputEvents.swift").read_text()
-    relay = source.split('static let script = #"""\n', 1)[1].split('    """#', 1)[0]
-    if fields[4] != textwrap.dedent(relay).rstrip("\n"):
-        return None
-    return fields[6] if str(uuid.UUID(fields[6])) == fields[6].lower() else None
-
-
-def event_frame(body):
-    payload = json.dumps(body).encode()
-    return struct.pack("!I", len(payload)) + payload
-
-
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
-        self.event_id = None
         self.password = password
         self.authorized_key = authorized_key
+        self.event_id = None
         self.audit = audit
         self.username = ""
         self.thread_fixtures = thread_fixtures
@@ -105,14 +89,14 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
+        thread_fixture = self.thread_fixtures.get(self.username)
+        self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         if self.username == "output-events" and command != COMMAND:
             self.event_id = relay_request(command)
             if self.event_id is not None:
                 self.audit("exec", accepted=True, username=self.username)
                 self.command_ready.set()
                 return True
-        thread_fixture = self.thread_fixtures.get(self.username)
-        self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         accepted = command == COMMAND or self.is_thread_command
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
@@ -123,11 +107,25 @@ class Fixture(paramiko.ServerInterface):
 class Terminal:
     def __init__(self):
         self.lock = threading.Lock()
+        self.event_capture = threading.Event()
+        self.event_closed = threading.Event()
         self.captures = {}
         self.jobs = {}
         self.entered = {}
-        self.event_capture = threading.Event()
-        self.event_closed = threading.Event()
+
+    def stream_events(self, channel, ident):
+        self.event_capture.clear()
+        self.event_closed.clear()
+        ack = event_frame({"version": 0, "id": ident, "result": {"subscribed": True, "revision": 4}})
+        channel.sendall(ack[:2])
+        channel.sendall(ack[2:])
+        if not self.event_capture.wait(8):
+            return
+        event = {"version": 0, "event": "state.changed", "revision": 4}
+        channel.sendall(event_frame(event) + event_frame(dict(event, revision=7)))
+        channel.settimeout(8)
+        if not channel.recv(1):
+            self.event_closed.set()
 
     def request(self, method, params, username, operation):
         with self.lock:
@@ -157,20 +155,6 @@ class Terminal:
             if params["key"] == "Enter":
                 self.entered[username] = self.entered.get(username, 0) + 1
             return {"queued": True}
-
-    def stream_events(self, channel, ident):
-        self.event_capture.clear()
-        self.event_closed.clear()
-        ack = event_frame({"version": 0, "id": ident, "result": {"subscribed": True, "revision": 4}})
-        channel.sendall(ack[:2])
-        channel.sendall(ack[2:])
-        if not self.event_capture.wait(8):
-            return
-        event = {"version": 0, "event": "state.changed", "revision": 4}
-        channel.sendall(event_frame(event) + event_frame(dict(event, revision=7)))
-        channel.settimeout(8)
-        if not channel.recv(1):
-            self.event_closed.set()
 
     def capture(self, username):
         with self.lock:
@@ -256,6 +240,25 @@ def discovery_reply(query, username, audit, terminal, threads=None):
     return reply, 0
 
 
+INTERACTIVE.add("output-events")
+
+
+def relay_request(command):
+    fields = shlex.split(command.decode())
+    if len(fields) != 7 or fields[:4] != ["exec", "python3", "-u", "-c"] or fields[5] != SOCKET:
+        return None
+    source = (Path(__file__).resolve().parents[1] / "RUWAC/Protocol/OutputEvents.swift").read_text()
+    relay = source.split('static let script = #"""\n', 1)[1].split('    """#', 1)[0]
+    if fields[4] != textwrap.dedent(relay).rstrip("\n"):
+        return None
+    return fields[6] if str(uuid.UUID(fields[6])) == fields[6].lower() else None
+
+
+def event_frame(body):
+    payload = json.dumps(body).encode()
+    return struct.pack("!I", len(payload)) + payload
+
+
 def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures):
     transport = paramiko.Transport(client)
     try:
@@ -265,10 +268,10 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
         channel = transport.accept(10)
         if channel is None or not fixture.command_ready.wait(5):
             return
-        channel.settimeout(5)
         if fixture.event_id is not None:
             terminal.stream_events(channel, fixture.event_id)
             return
+        channel.settimeout(5)
         with channel.makefile("rb") as incoming:
             body = incoming.read(LIMIT + 1)
         assert len(body) <= LIMIT

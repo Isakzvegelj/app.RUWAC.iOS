@@ -221,17 +221,6 @@ struct RPCError: LocalizedError, Codable, Equatable {
     }
 }
 
-enum WireError: LocalizedError, Equatable {
-    case invalidFrame, invalidReply
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidFrame: "The host returned an invalid or incomplete message."
-        case .invalidReply: "The host reply did not match this RUWAC request."
-        }
-    }
-}
-
 func decodeReply<Value: Decodable>(_ payload: Data, id: String) throws -> Value {
     let reply: Reply<Value>
     do {
@@ -241,6 +230,17 @@ func decodeReply<Value: Decodable>(_ payload: Data, id: String) throws -> Value 
     }
     guard reply.version == 0, reply.id == id else { throw WireError.invalidReply }
     return try reply.outcome.get()
+}
+
+enum WireError: LocalizedError, Equatable {
+    case invalidFrame, invalidReply
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidFrame: "The host returned an invalid or incomplete message."
+        case .invalidReply: "The host reply did not match this RUWAC request."
+        }
+    }
 }
 
 private struct Reply<Value: Decodable>: Decodable {

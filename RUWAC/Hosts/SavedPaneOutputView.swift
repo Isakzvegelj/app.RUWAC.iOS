@@ -236,38 +236,27 @@ struct SavedPaneOutputView: View {
                 }
             }
 
+            let subscription = live ? try? transport.outputEvents() : nil
+            defer { subscription?.cancel() }
+            var refresh = OutputRefreshSchedule(subscription)
             try Task.checkCancellation()
             snapshot = first
             checkedOutputAvailable = uncertain
-            guard live else { return }
-            if let subscription = try? transport.outputEvents() {
-                defer { subscription.cancel() }
-                var iterator = subscription.refreshes.makeAsyncIterator()
-                while live {
-                    // Older daemons and lost event channels fall back to bounded polling.
-                    guard (try? await iterator.next()) != nil else { break }
-                    try await Task.sleep(for: .milliseconds(250))
-                    if try await refreshSnapshot(using: client) { return }
-                }
-            }
             while live {
-                try await Task.sleep(for: .seconds(2))
-                if try await refreshSnapshot(using: client) { return }
+                try await refresh.wait()
+                let next = try await client.snapshot(of: terminal.pane, format: .ansi)
+                try Task.checkCancellation()
+                if next.text != snapshot?.text || next.ended != snapshot?.ended || next.format != snapshot?.format {
+                    snapshot = next
+                }
+                if next.ended {
+                    job = nil
+                    return
+                }
             }
         } catch {
             if !Task.isCancelled { disconnect(error) }
         }
-    }
-
-    private func refreshSnapshot(using client: RuwacClient) async throws -> Bool {
-        try Task.checkCancellation()
-        let next = try await client.snapshot(of: terminal.pane, format: .ansi)
-        try Task.checkCancellation()
-        if next.text != snapshot?.text || next.ended != snapshot?.ended || next.format != snapshot?.format {
-            snapshot = next
-        }
-        if next.ended { job = nil }
-        return next.ended
     }
 
     private func propose(_ input: TerminalInput) {
