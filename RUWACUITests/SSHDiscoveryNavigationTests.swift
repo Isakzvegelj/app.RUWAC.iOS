@@ -9,11 +9,16 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try signIn(app, password: fixture.password)
         let session = app.staticTexts["SSH fixture session"]
         XCTAssertTrue(session.waitForExistence(timeout: 12))
+        XCUIDevice.shared.press(.home)
+        app.activate()
         session.tap()
         try signIn(app, password: fixture.password)
         let picker = app.buttons["Open Provider Picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 12))
         picker.tap()
+        XCTAssertTrue(app.buttons["Review New Window"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        app.activate()
         app.buttons["Review New Window"].tap()
         app.buttons["Open Thread Picker"].tap()
         try signIn(app, password: fixture.password + "-incorrect")
