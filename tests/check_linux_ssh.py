@@ -11,8 +11,8 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_FILES = ["TerminalOutput.swift", "Hosts/SavedHost.swift", "Protocol/TerminalInput.swift", "Protocol/RuwacClient.swift",
-             "Protocol/SavedThreads.swift", "Protocol/SavedSSHTransport.swift", "Protocol/FixtureTransport.swift"]
+APP_FILES = [ROOT / "RUWAC/TerminalOutput.swift", ROOT / "RUWAC/Hosts/SavedHost.swift",
+             *sorted((ROOT / "RUWAC/Protocol").glob("*.swift"))]
 MODEL_SUITES = ["RuwacProtocolTests", "TerminalOutputTests"]
 
 
@@ -26,8 +26,8 @@ def prepare(package):
     tests = package / "Tests/TransportTests"
     source.mkdir(parents=True, exist_ok=True)
     tests.mkdir(parents=True, exist_ok=True)
-    for name in APP_FILES:
-        shutil.copy2(ROOT / "RUWAC" / name, source)
+    for path in APP_FILES:
+        shutil.copy2(path, source)
     test_file = ROOT / "RUWACTests/SavedSSHTransportTests.swift"
     shutil.copy2(test_file, tests)
     for name in MODEL_SUITES:
@@ -46,7 +46,7 @@ let package = Package(name: "TransportAcceptance",
         .target(name: "RUWAC", dependencies: [
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOSSH", package: "swift-nio-ssh"), .product(name: "Crypto", package: "swift-crypto")
-        ], sources: """ + json.dumps([Path(path).name for path in APP_FILES]) + """),
+        ], sources: """ + json.dumps([path.name for path in APP_FILES]) + """),
         .testTarget(name: "TransportTests", dependencies: ["RUWAC"], sources: """
         + json.dumps([test_file.name, *(name + ".swift" for name in MODEL_SUITES)]) + """)
     ])
