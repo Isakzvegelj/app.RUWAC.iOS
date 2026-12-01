@@ -83,7 +83,6 @@ struct HostEditorView: View {
         host.username = trimmed(draft.username)
         host.group = trimmed(draft.group)
         host.executable = trimmed(draft.executable)
-        host.socket = trimmed(draft.socket)
         do {
             try save(host)
             dismiss()

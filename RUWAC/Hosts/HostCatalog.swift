@@ -55,7 +55,9 @@ final class HostCatalog {
         let index = try indexOfReviewedHost(reviewed)
         var updated = draft
         updated.id = reviewed.id
-        updated.fingerprint = updated.endpoint == reviewed.endpoint ? reviewed.fingerprint : ""
+        let sameDestination = updated.endpoint == reviewed.endpoint &&
+            updated.executable == reviewed.executable && updated.socket.utf8.elementsEqual(reviewed.socket.utf8)
+        updated.fingerprint = sameDestination ? reviewed.fingerprint : ""
         try updated.validate()
         guard updated != reviewed else { return }
         var revised = hosts

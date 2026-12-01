@@ -153,6 +153,24 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testChecksTheSSHRouteBeforeAskingForCredentials() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fixture")
+        let check = app.buttons["Check SSH Route"]
+        XCTAssertTrue(check.waitForExistence(timeout: 8))
+        check.tap()
+        let result = app.staticTexts["ssh-route-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 12))
+        XCTAssertEqual(result.label, "Last route check verified the saved SSH host key.")
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+        XCTAssertFalse(app.staticTexts["SSH fixture session"].exists)
+
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(app.staticTexts["SSH fixture session"].waitForExistence(timeout: 12))
+    }
+
+    @MainActor
     func testChangedHostKeyBlocksBeforeAuthentication() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(

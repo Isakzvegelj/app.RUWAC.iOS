@@ -138,6 +138,24 @@ struct HostCatalogTests {
         #expect(try Data(contentsOf: url) == unreadable)
     }
 
+    @Test @MainActor func byteDistinctSocketEditsClearTrustWithoutChangingTheBookmarkID() throws {
+        let url = temporaryCatalogFile()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = HostCatalog(file: url)
+        var saved = SavedHost(name: "Node", hostname: "node.example", username: "operator", socket: "/tmp/café ")
+        saved.fingerprint = "SHA256:" + String(repeating: "A", count: 43)
+        try catalog.add(saved)
+
+        var edited = saved
+        edited.socket = "/tmp/cafe\u{301} "
+        try catalog.update(edited, replacing: saved)
+
+        let persisted = try #require(HostCatalog(file: url).hosts.first)
+        #expect(persisted.id == saved.id)
+        #expect(persisted.socket.utf8.elementsEqual(edited.socket.utf8))
+        #expect(persisted.fingerprint.isEmpty)
+    }
+
     @Test @MainActor func metadataEditsKeepStableIdentityAndOnlyKeepPinsForTheSameEndpoint() throws {
         let url = temporaryCatalogFile()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

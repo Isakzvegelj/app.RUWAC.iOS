@@ -55,6 +55,17 @@ struct SavedSSHTransport: RuwacTransport {
         throw SavedSSHError.hostKeyUnavailable
     }
 
+    /// Tests the device's present route to an already verified SSH endpoint.
+    static func checkRoute(for host: SavedHost) async throws {
+        try host.validate(requireUsername: true)
+        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
+        var probe = host
+        probe.fingerprint = ""
+        let presented = try await fingerprint(for: probe)
+        try Task.checkCancellation()
+        guard host.acceptsFingerprint(presented) else { throw SavedSSHError.changedFingerprint }
+    }
+
     func exchange(_ frame: Data) async throws -> Data {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
@@ -262,10 +273,9 @@ private final class SSHOperation: @unchecked Sendable,
         }
         let digest = Data(SHA256.hash(data: bytes)).base64EncodedString().dropLast()
         let fingerprint = "SHA256:\(digest)"
-        let expected = host.fingerprint.hasSuffix("=") ? String(host.fingerprint.dropLast()) : host.fingerprint
-        if expected.isEmpty {
+        if host.fingerprint.isEmpty {
             reject(SavedSSHError.verifyFingerprint(fingerprint), via: validationCompletePromise)
-        } else if expected != fingerprint {
+        } else if !host.acceptsFingerprint(fingerprint) {
             reject(SavedSSHError.changedFingerprint, via: validationCompletePromise)
         } else {
             verifiedHostKey = true
