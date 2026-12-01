@@ -18,6 +18,7 @@ for model, suite in [
     ("PaneAudioFocus.swift", "PaneAudioFocusTests"),
     ("Hosts/PaneSpeechDraft.swift", "PaneDictationTests"),
     ("Hosts/OpenHostTabs.swift", "OpenHostTabsTests"),
+    ("Hosts/HostImportPlan.swift", "SocketCatalogTests"),
 ]:
     path = ROOT / "RUWAC" / model
     if path.exists():
