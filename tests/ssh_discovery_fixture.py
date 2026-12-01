@@ -13,6 +13,7 @@ import secrets
 import socket
 import threading
 import uuid
+import zlib
 from pathlib import Path
 
 import paramiko
@@ -21,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
 
 
-IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued", "image-queued-ui"}
+IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued", "image-queued-ui", "image-large"}
 IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
 IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
@@ -250,9 +251,10 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
         if channel is None or not fixture.command_ready.wait(5):
             return
         channel.settimeout(5)
+        limit = 4 * LIMIT if fixture.username == "image-large" and fixture.image_command not in {None, IMAGE_STAGE} else LIMIT
         with channel.makefile("rb") as incoming:
-            body = incoming.read(LIMIT + 1)
-        assert len(body) <= LIMIT
+            body = incoming.read(limit + 1)
+        assert len(body) <= limit
         threads = thread_fixtures.get(fixture.username)
         if fixture.image_command == IMAGE_STAGE:
             assert not body
@@ -263,7 +265,12 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
             header = json.loads(body[4:4 + size])
             png = body[4 + size:]
             assert png.startswith(b"\x89PNG\r\n\x1a\n") and hashlib.sha256(png).hexdigest() == header["sha256"]
-            assert header["bytes"] == len(png) and (header["width"], header["height"]) == (1, 1)
+            dimension = 1024 if fixture.username == "image-large" else 1
+            assert header["bytes"] == len(png) and (header["width"], header["height"]) == (dimension, dimension)
+            if fixture.username == "image-large":
+                assert png[16:24] == (1024).to_bytes(4, "big") * 2 and png[37:41] == b"IDAT"
+                end = 41 + int.from_bytes(png[33:37], "big")
+                assert zlib.decompress(png[41:end]) == (bytes(1) + bytes(range(256)) * 12) * 1024
             assert header["pane"] == RUNNING_PANE and header["foreground_pid"] == 901
             assert header["directory"] == IMAGE_DIRECTORY
             terminal.receive_image(fixture.username)
