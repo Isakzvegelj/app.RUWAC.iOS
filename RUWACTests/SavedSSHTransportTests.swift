@@ -167,6 +167,20 @@ final class SavedSSHTransportTests: XCTestCase {
             let client = RuwacClient(transport: transport)
             let job = try await client.terminalJob(session: session, pane: pane)
             let target = try await client.imageTarget(session: session, pane: pane, reviewedJob: job)
+            if username == "image-receipt" {
+                var reviewedHost = host
+                reviewedHost.socket = "/tmp/caf\u{e9}.sock"
+                var changedHost = reviewedHost
+                changedHost.socket = "/tmp/cafe\u{301}.sock"
+                let other = SavedSSHTransport(host: changedHost, credential: .password(fixture.password))
+                let original = PaneImageReview(host: reviewedHost, agent: target, image: image)
+                do {
+                    _ = try await other.attachReviewedImage(original, session: session, pane: pane)
+                    XCTFail("Changing the socket bytes must invalidate image approval")
+                } catch let error as TerminalInputError {
+                    XCTAssertEqual(error, .targetChanged)
+                }
+            }
             let initial = try await client.snapshot(of: pane, format: .plain)
             let initialCount = try XCTUnwrap(Int(initial.text))
             let review = PaneImageReview(host: host, agent: target, image: image)

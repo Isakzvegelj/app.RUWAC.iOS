@@ -133,7 +133,8 @@ struct SavedSSHTransport: RuwacTransport {
     }
 
     func attachReviewedImage(_ review: PaneImageReview, session: RuwacSession, pane: RuwacPane) async throws -> PaneImageReceipt {
-        guard host == review.host, !host.fingerprint.isEmpty else { throw TerminalInputError.targetChanged }
+        guard host == review.host, host.socket.utf8.elementsEqual(review.host.socket.utf8),
+              !host.fingerprint.isEmpty else { throw TerminalInputError.targetChanged }
         let client = RuwacClient(transport: self)
         let fresh = try await client.imageTarget(session: session, pane: pane, reviewedJob: review.agent.process)
         guard fresh == review.agent else { throw TerminalInputError.targetChanged }
