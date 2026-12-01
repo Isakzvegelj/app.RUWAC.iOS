@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
     commands = root / "commands"
     commands.mkdir()
     shell = commands / "bash"
-    shell.write_text('#!/bin/sh\nprintf "fixture resume %s\\n" "$5"\nread -r line\nprintf "observed resume %s\\n" "$5"\nread -r line\n')
+    shell.write_text('#!/bin/sh\ncd "$4" || exit 1\nprintf "fixture resume %s\\n" "$5"\nread -r line\nprintf "observed resume %s\\n" "$5"\nread -r line\n')
     shell.chmod(0o700)
     env = dict(fixture.environment, PATH=str(commands), XDG_RUNTIME_DIR=temp, XDG_STATE_HOME=temp)
 
@@ -64,12 +64,15 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
             assert process.poll() is None and time.monotonic() < deadline
             time.sleep(.02)
 
-    def saved(provider, action, **options):
+    def saved(provider, action, expected_error=None, **options):
         ident = str(uuid.uuid4())
         body = dict(id=ident, action=action, provider=provider, **options)
         reply = json.loads(subprocess.check_output([sys.executable, fixture.helper], input=json.dumps(body).encode(),
                                                    env=env, timeout=10))
         assert reply["id"] == ident
+        if expected_error is not None:
+            assert reply["error"]["code"] == expected_error
+            return
         return reply["result"]
 
     route = cli("engine", "status", "--json")["result"]["machine"]["route_for_new_sessions"]
@@ -131,3 +134,19 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp, ExitStack() as childre
         assert saved(provider, "resume", **reviewed) == dict(first, created=False)
     print("A fresh review on the replacement daemon created a separate PTY for each provider and preserved both original PTYs.")
     print("Both providers created and reused their reviewed PTY on the original daemon after the default moved.")
+    if all("folder_identity" in reviewed for reviewed, _ in previous.values()):
+        old_folder = root / "moved-project"
+        fixture.project.rename(old_folder)
+        fixture.project.mkdir()
+        for provider, (reviewed, first) in previous.items():
+            refreshed, = saved(provider, "list", query=provider.title() + " fixture")["threads"]
+            assert refreshed["folder_identity"] != reviewed["folder_identity"]
+            for address in (route, fresh):
+                before = rpc(address, "session.list", {})
+                saved(provider, "resume", **dict(reviewed, socket=address), expected_error="FOLDER")
+                saved(provider, "resume", **dict(reviewed, socket=address, folder_identity=refreshed["folder_identity"]),
+                      expected_error="PANE_FOLDER")
+                assert rpc(address, "session.list", {}) == before
+            old = rpc(route, "job.query", {"pane": first["pane_id"]})
+            assert old["cwd"] == str(old_folder) and not old["pane_ended"]
+        print("Both daemons refused old approvals and refused to reuse a live terminal rooted in the replaced folder.")
