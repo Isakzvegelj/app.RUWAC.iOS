@@ -28,34 +28,6 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
-    func testFramedOutputSubscriptionAndIdleCancellationOverPinnedSSH() async throws {
-        let fixture = try Fixture.read()
-        let transport = SavedSSHTransport(host: fixture.host(username: "output-events"),
-                                          credential: .password(fixture.password))
-        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
-                             window: "window_" + String(repeating: "1", count: 32), ended: false)
-        let client = RuwacClient(transport: transport)
-        let subscription = try transport.outputEvents()
-        defer { subscription.cancel() }
-        var events = subscription.refreshes.makeAsyncIterator()
-        let ack = try await events.next()
-        XCTAssertEqual(ack, .revision(4))
-        let active = try await client.snapshot(of: pane)
-        XCTAssertEqual(active.text, "Event channel active")
-        let update = try await events.next()
-        XCTAssertEqual(update, .revision(7))
-        subscription.cancel()
-
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
-        repeat {
-            let capture = try await client.snapshot(of: pane)
-            if capture.text == "Event channel closed" { return }
-            try await Task.sleep(for: .milliseconds(50))
-        } while clock.now < deadline
-        XCTFail("The SSH event channel stayed open after cancellation.")
-    }
-
     func testWindowAndPaneInventoryAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(), credential: .password(fixture.password)))
@@ -191,6 +163,34 @@ final class SavedSSHTransportTests: XCTestCase {
         for invalid in ["\0", "relative\0", "/tmp/bad\n\0", "/" + String(repeating: "x", count: 107) + "\0"] {
             XCTAssertThrowsError(try SavedSSHTransport.paneSocket(from: Data(invalid.utf8)))
         }
+    }
+
+    func testFramedOutputSubscriptionAndIdleCancellationOverPinnedSSH() async throws {
+        let fixture = try Fixture.read()
+        let transport = SavedSSHTransport(host: fixture.host(username: "output-events"),
+                                          credential: .password(fixture.password))
+        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
+                             window: "window_" + String(repeating: "1", count: 32), ended: false)
+        let client = RuwacClient(transport: transport)
+        let subscription = try transport.outputEvents()
+        defer { subscription.cancel() }
+        var events = subscription.refreshes.makeAsyncIterator()
+        let ack = try await events.next()
+        XCTAssertEqual(ack, .revision(4))
+        let active = try await client.snapshot(of: pane)
+        XCTAssertEqual(active.text, "Event channel active")
+        let update = try await events.next()
+        XCTAssertEqual(update, .revision(7))
+        subscription.cancel()
+
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        repeat {
+            let capture = try await client.snapshot(of: pane)
+            if capture.text == "Event channel closed" { return }
+            try await Task.sleep(for: .milliseconds(50))
+        } while clock.now < deadline
+        XCTFail("The SSH event channel stayed open after cancellation.")
     }
 
     func testCustomSocketIsShellQuoted() {
