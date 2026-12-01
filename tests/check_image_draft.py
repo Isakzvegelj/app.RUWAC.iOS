@@ -12,9 +12,23 @@ import sys
 import tempfile
 import time
 import uuid
+import zlib
 
 
-def check(binary, root, provider):
+def large_rgb_png():
+    def chunk(kind, payload):
+        return struct.pack("!I", len(payload)) + kind + payload + struct.pack("!I", zlib.crc32(kind + payload))
+
+    # Match the native Swift transport fixture and independently calculate every checksum.
+    row = bytes(1) + bytes(range(256)) * 12
+    sizes = struct.pack("<HH", len(row), len(row) ^ 0xffff)
+    blocks = b"".join(bytes([y == 1023]) + sizes + row for y in range(1024))
+    compressed = b"\x78\x01" + blocks + struct.pack("!I", zlib.adler32(row * 1024))
+    header = struct.pack("!IIBBBBB", 1024, 1024, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", compressed) + chunk(b"IEND", b"")
+
+
+def check(binary, root, provider, png, dimension):
     agent = root / provider
     subprocess.run(["cc", "-std=c11", "-O2", str(Path(__file__).with_name("image_receiver_fixture.c")),
                     "-o", str(agent)], check=True)
@@ -46,12 +60,11 @@ def check(binary, root, provider):
         assert probe["selected"] and probe["process_detected"] and probe["adapter"] == provider
         job = request("job.query", {"pane": pane})
         assert job["foreground"]["pid"] == probe["foreground_pid"]
-        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg==")
         directory = root / "stage"
         directory.mkdir(mode=0o700)
         header = {"id": "image-transfer_" + uuid.uuid4().hex, "pane": pane, "directory": str(directory),
                   "foreground_pid": probe["foreground_pid"], "sha256": hashlib.sha256(png).hexdigest(),
-                  "bytes": len(png), "width": 1, "height": 1}
+                  "bytes": len(png), "width": dimension, "height": dimension}
 
         def upload(metadata):
             encoded = json.dumps(metadata).encode()
@@ -75,7 +88,7 @@ def check(binary, root, provider):
         assert result["directory_mode"] == 0o700 and result["file_mode"] == 0o600
         assert captured.read_bytes() == b"\x1b[200~" + os.fsencode(path) + b"\x1b[201~"
         assert request("job.query", {"pane": pane})["pid"] == job["pid"]
-        print(f"{provider}: verified private PNG bytes, foreground refusal, exact PTY input and observed unsubmitted image draft.")
+        print(f"{provider} ({len(png)} bytes): verified private PNG bytes, foreground refusal, exact PTY input and observed unsubmitted image draft.")
     finally:
         if daemon.poll() is None:
             daemon.terminate()
@@ -88,6 +101,10 @@ def check(binary, root, provider):
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
+    tiny_png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg==")
+    large_png = large_rgb_png()
+    assert hashlib.sha256(large_png).hexdigest() == "21910425d405d19c7b0beca186237d73a813c68b3b384eff9358fd6bd474a772"
     for provider in ("codex", "claude"):
-        with tempfile.TemporaryDirectory(dir=".", prefix="image-") as directory:
-            check(binary, Path(directory).resolve(), provider)
+        for png, dimension in [(tiny_png, 1), (large_png, 1024)]:
+            with tempfile.TemporaryDirectory(dir=".", prefix="image-") as directory:
+                check(binary, Path(directory).resolve(), provider, png, dimension)

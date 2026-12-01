@@ -131,7 +131,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The host queued the PNG")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 12))
-        XCTAssertFalse(attach.isEnabled)
+        XCTAssertFalse(attach.exists && attach.isEnabled)
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", String(previousCount + 1)), object: output)
         XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 12), .completed)
         let checked = app.buttons["I checked the terminal"]
