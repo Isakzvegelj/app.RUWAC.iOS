@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -28,7 +29,7 @@ def verify(binary, directory, frontend, picker):
         processes = directory / "processes"
         processes.mkdir()
         for provider in ("codex", "claude"):
-            (processes / provider).symlink_to("/bin/sleep")
+            shutil.copy2("/bin/sleep", processes / provider)
             fixture = directory / provider
             fixture.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/' + provider + '.args"\nexec "$HOME/processes/' + provider + '" 60\n')
             fixture.chmod(0o700)
