@@ -19,9 +19,10 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
-from live_ssh_pty import read_pty_request
+from live_ssh_pty import read_pty_request, reviewed_input_request
 
 LIVE_PTY = None
+REVIEWED_PANE = None
 
 
 USERNAME = "fixture"
@@ -70,6 +71,8 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        if username == "live-paste":
+            allowed = REVIEWED_PANE is not None
         if username == "live-pty":
             allowed = LIVE_PTY is not None
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
@@ -154,6 +157,10 @@ class Terminal:
 
 
 def discovery_reply(query, username, audit, terminal, threads=None):
+    if username == "live-paste":
+        if LIVE_PTY is None or REVIEWED_PANE is None:
+            raise ValueError("The reviewed input fixture is disabled")
+        return reviewed_input_request(*LIVE_PTY, REVIEWED_PANE, query)
     if username == "live-pty":
         if LIVE_PTY is None:
             raise ValueError("The live PTY lane is disabled")
@@ -269,9 +276,13 @@ def main():
     parser.add_argument("state", type=Path, help="Private empty output directory for the fixture manifest and audit")
     parser.add_argument("--live-pty", nargs=2, type=Path, metavar=("BINARY", "SOCKET"),
                         help="Read session and pane state from the assigned disposable daemon")
+    parser.add_argument("--reviewed-pane", help="Generated PTY A for the fixed acceptance payload")
     args = parser.parse_args()
-    global LIVE_PTY
+    if args.reviewed_pane and (not args.live_pty or not re.fullmatch(r"pane_[0-9a-f]{32}", args.reviewed_pane)):
+        parser.error("--reviewed-pane requires the generated live daemon and pane")
+    global LIVE_PTY, REVIEWED_PANE
     LIVE_PTY = args.live_pty
+    REVIEWED_PANE = args.reviewed_pane
     os.umask(0o077)
     args.state.mkdir(mode=0o700, parents=True, exist_ok=False)
 

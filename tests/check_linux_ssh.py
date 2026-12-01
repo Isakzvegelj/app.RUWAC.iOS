@@ -64,7 +64,7 @@ def pins(path):
             for entry in json.loads(path.read_text())["pins"]}
 
 
-def prepare(package, live=False):
+def prepare(package, live=False, allow_input=False):
     source = package / "Sources/RUWAC"
     tests = package / "Tests/TransportTests"
     source.mkdir(parents=True, exist_ok=True)
@@ -73,6 +73,8 @@ def prepare(package, live=False):
         stage_source(path, source)
     test_file = ROOT / "RUWACTests/SavedSSHTransportTests.swift"
     stage_source(test_file, tests)
+    if allow_input:
+        stage_source(ROOT / "tests/LiveSSHPasteTests.swift", tests)
     if live:
         stage_source(ROOT / "tests/LiveSSHPTYTests.swift", tests)
     for name in MODEL_SUITES:
@@ -93,16 +95,17 @@ let package = Package(name: "TransportAcceptance",
             .product(name: "NIOSSH", package: "swift-nio-ssh"), .product(name: "Crypto", package: "swift-crypto")
         ], sources: """ + json.dumps([path.name for path in APP_FILES]) + """),
         .testTarget(name: "TransportTests", dependencies: ["RUWAC"], sources: """
-        + json.dumps([test_file.name, *(name + ".swift" for name in MODEL_SUITES)] + (["LiveSSHPTYTests.swift"] if live else [])) + """)
+        + json.dumps([test_file.name, *(name + ".swift" for name in MODEL_SUITES)] + (["LiveSSHPTYTests.swift"] if live else [])
+                     + (["LiveSSHPasteTests.swift"] if allow_input else [])) + """)
     ])
 """)
     shutil.copy2(lock, package / "Package.resolved")
     return deps, set(re.findall(r"^    func (test\w+)\(", test_file.read_text(), re.M))
 
 
-def verify(build_root, daemon=None):
+def verify(build_root, daemon=None, allow_input=False):
     package = build_root / "package"
-    expected, cases = prepare(package, daemon is not None)
+    expected, cases = prepare(package, daemon is not None, allow_input)
     command = ["swift", "build", "--package-path", package, "--scratch-path", build_root / "build",
                "--cache-path", build_root / "cache", "--config-path", build_root / "config",
                "--security-path", build_root / "security", "--only-use-versions-from-resolved-file", "-j", "1"]
@@ -112,7 +115,7 @@ def verify(build_root, daemon=None):
     bin_dir = Path(subprocess.check_output([*command, "--show-bin-path"], text=True).strip())
     shutil.copy2(ROOT / "RUWAC/Resources/FixtureReplies.json", bin_dir)
     shutil.copy2(ROOT / "RUWAC/Resources/saved-threads.py", bin_dir)
-    lane = live_daemon(daemon, ROOT) if daemon else nullcontext(())
+    lane = live_daemon(daemon, ROOT, allow_input=allow_input) if daemon else nullcontext(())
     with lane as fixture_args, tempfile.TemporaryDirectory(dir=build_root) as temp:
         state = Path(temp) / "fixture"
         fixture = subprocess.Popen([sys.executable, "-B", ROOT / "tests/ssh_discovery_fixture.py", state, *fixture_args])
@@ -147,6 +150,10 @@ def verify(build_root, daemon=None):
                 if logins < 2:
                     raise RuntimeError("The live PTYs were not observed across separate SSH sign-ins")
                 print("Verified both existing RUWAC PTYs across fresh pinned SSH connections.")
+            if allow_input:
+                name = "LiveSSHPasteTests.testSeparateEnterReachesOnlyTheReviewedPTY"
+                if f"Test Case '{name}' passed" not in result.stdout:
+                    raise RuntimeError("Missing real-daemon SSH paste and Enter receipt")
             print(f"Verified {len(passed)} Swift transport tests on loopback SSH.")
         finally:
             fixture.terminate()
@@ -162,5 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("--build-dir", type=Path, default=ROOT / ".artifacts/linux-ssh",
                         help="Dedicated project directory for SwiftPM dependencies and build products")
     parser.add_argument("--live-daemon", type=Path, help="Also test fresh SSH connections to an isolated local RUWAC daemon")
+    parser.add_argument("--live-input", action="store_true", help="Also test the fixed reviewed paste on generated PTY A")
     args = parser.parse_args()
-    verify(args.build_dir.resolve(), args.live_daemon)
+    if args.live_input and not args.live_daemon:
+        parser.error("--live-input requires --live-daemon")
+    verify(args.build_dir.resolve(), args.live_daemon, args.live_input)
