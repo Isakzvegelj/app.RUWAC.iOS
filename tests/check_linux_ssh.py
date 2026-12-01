@@ -25,6 +25,10 @@ for model, suite in [
         APP_FILES.append(path)
         MODEL_SUITES.append(suite)
 
+if (ROOT / "RUWAC/Hosts/HostImportFile.swift").is_file():
+    APP_FILES.extend(ROOT / "RUWAC/Hosts" / name for name in ("HostImport.swift", "HostCatalog.swift"))
+    MODEL_SUITES.append("HostCatalogTests")
+
 
 def stage_source(path, directory):
     # SwiftPM compares timestamps in its incremental build. Git revisions can supply older mtimes.
