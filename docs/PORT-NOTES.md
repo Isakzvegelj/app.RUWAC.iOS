@@ -211,3 +211,11 @@ or a bundle from the wrong family fails the check. Real-daemon interoperability
 and physical-device operation require separate evidence.
 
 The result verifier requires an individual pass on each device for every declared case in SavedSSHTransportTests and SSHDiscoveryNavigationTests in the checkout being qualified. Run the verifier from that checkout so new cockpit cases enter the required set.
+
+On an assigned Mac with Xcode, XcodeGen, and the Python SSH fixture dependencies installed, run both simulator lanes from the reviewed Git commit. Provide the UDIDs of an available iPhone and iPad and a new private evidence directory.
+
+```sh
+python3 ops/verify-simulators.py .artifacts/cockpit-run --commit "$(git rev-parse HEAD)" --iphone "$PHONE_UDID" --ipad "$TABLET_UDID"
+```
+
+The runner extracts the commit, checks the generated package lock, starts an independent loopback fixture for each lane, and records the Xcode results, hashes, device identity and required case passes in `receipt.json`. A failed run preserves the available evidence.
