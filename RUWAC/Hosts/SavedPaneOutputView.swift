@@ -51,8 +51,8 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active &&
-        transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
+        snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active
+            && transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
     }
 
     var body: some View {

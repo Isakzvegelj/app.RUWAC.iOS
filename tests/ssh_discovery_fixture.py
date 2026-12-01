@@ -98,9 +98,9 @@ class Fixture(paramiko.ServerInterface):
 
 class Terminal:
     def __init__(self):
-        self.dictation_commands = itertools.cycle(("agent-é", "agent-é", "agent-e\u0301"))
         self.lock = threading.Lock()
         self.captures = {}
+        self.dictation_commands = itertools.cycle(("agent-é", "agent-é", "agent-e\u0301"))
         self.jobs = {}
         self.entered = {}
 
