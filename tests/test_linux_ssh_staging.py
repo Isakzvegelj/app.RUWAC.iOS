@@ -38,3 +38,14 @@ class SourceStagingTests(unittest.TestCase):
             for receipt in (first + suite, first + first + suite, first + second):
                 with self.subTest(receipt=receipt), self.assertRaises(RuntimeError):
                     verify_model_cases([path], receipt)
+
+    def test_live_ssh_lane_refuses_mutations_and_unbounded_capture(self):
+        from live_ssh_pty import read_pty_request
+        import uuid
+        pane = "pane_" + "1" * 32
+        for method, params in (("pane.sendText", {"pane": pane, "text": "x"}),
+                               ("pane.capture", {"pane": pane, "lines": 999999, "format": "ansi", "buffer": "active"}),
+                               ("window.create", {})):
+            query = dict(id=str(uuid.uuid4()), version=0, method=method, params=params)
+            with self.subTest(method=method), self.assertRaises(ValueError):
+                read_pty_request("/unused", "/unused", query)

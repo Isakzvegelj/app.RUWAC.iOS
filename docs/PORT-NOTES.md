@@ -226,3 +226,5 @@ acknowledged SSH requests were limited to discovery and capture.
 | --- | --- | --- | --- |
 | iPhone 17 Pro | 21 passed | 8 passed | `TestResults/20261130T010007Z.xcresult` |
 | iPad Pro 13-inch (M5) | 21 passed | 8 passed | `WindowPane-iPad/TestResults/20261130T010315Z.xcresult` |
+
+Pass `--live-daemon /path/to/ruwac` to `tests/check_linux_ssh.py` on Linux to also qualify an actual daemon. The runner creates two disposable PTYs in the checkout, then uses the production Swift SSH transport to read both through independently authenticated connections. It verifies the session, window, pane, process ID, start time and visible marker across reconnect. The SSH fixture accepts only inventory, job lookup and bounded capture for the live account.
