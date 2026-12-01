@@ -11,6 +11,11 @@ import time
 import uuid
 
 
+def daemon_environment(directory):
+    private = str(directory)
+    return dict(PATH=os.defpath, HOME=private, XDG_RUNTIME_DIR=private, XDG_STATE_HOME=private, LANG="C.UTF-8")
+
+
 def read_pty_request(binary, socket, query):
     method, params = query["method"], query["params"]
     if set(query) != {"version", "id", "method", "params"} or query["version"] != 0:
@@ -31,7 +36,8 @@ def read_pty_request(binary, socket, query):
     if not valid:
         raise ValueError("The live fixture only reads session, pane and job state")
     result = subprocess.run([binary, "--socket", socket, "request"],
-                            input=json.dumps(query).encode(), capture_output=True, timeout=5)
+                            input=json.dumps(query).encode(), capture_output=True, timeout=5,
+                            cwd=Path(socket).parent, env=daemon_environment(Path(socket).parent))
     return json.loads(result.stdout), result.returncode
 
 
@@ -43,7 +49,7 @@ def live_daemon(binary, workspace):
         socket = private / "engine.sock"
         if len(os.fsencode(socket)) > 107:
             raise ValueError("The Linux socket needs a shorter checkout path")
-        env = dict(PATH=os.defpath, HOME=temp, XDG_RUNTIME_DIR=temp, XDG_STATE_HOME=temp, LANG="C.UTF-8")
+        env = daemon_environment(private)
         command = [binary, "--socket", socket]
         daemon = subprocess.Popen([*command, "serve"], cwd=temp, env=env, stdout=subprocess.DEVNULL)
         try:
