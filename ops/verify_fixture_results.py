@@ -20,16 +20,20 @@ REQUIRED = {
 }
 
 
+def xctest_cases(path, suite):
+    source = path.read_text()
+    names = re.findall(r"^\s*(?:@MainActor\s+)?func\s+(test\w+)\s*\(\s*\)", source, re.M)
+    if not names or not re.search(rf"\bclass\s+{suite}\s*:\s*XCTestCase\b", source):
+        raise ValueError(f"No fixture XCTest cases found in {path.name}")
+    return {f"{suite}/{name}" for name in names}
+
+
 def required_cases(root):
     cases = set(REQUIRED)
     for target, suite in (("RUWACTests", "SavedSSHTransportTests"),
                           ("RUWACUITests", "SSHDiscoveryNavigationTests")):
         path = root / target / f"{suite}.swift"
-        source = path.read_text()
-        names = re.findall(r"^\s*(?:@MainActor\s+)?func\s+(test\w+)\s*\(\s*\)", source, re.M)
-        if not names or not re.search(rf"\bclass\s+{suite}\s*:\s*XCTestCase\b", source):
-            raise ValueError(f"No fixture XCTest cases found in {path.name}")
-        cases.update(f"{suite}/{name}" for name in names)
+        cases.update(xctest_cases(path, suite))
     return cases
 
 

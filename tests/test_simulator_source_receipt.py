@@ -16,6 +16,29 @@ sys.path.pop(0)
 
 
 class SimulatorSourceReceiptTests(unittest.TestCase):
+    def test_full_lanes_reject_missing_host_and_key_cases(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            for target in ("RUWACTests", "RUWACUITests"):
+                shutil.copytree(ROOT / target, source / target)
+            key_file = source / "RUWACTests/PhoneSSHKeyTests.swift"
+            key_file.write_text("final class PhoneSSHKeyTests: XCTestCase {\n"
+                                "    func testStoredKey() throws {}\n}\n")
+            required = runner.simulator_cases(source)
+            summary = dict(result="Passed", failedTests=0, skippedTests=0, expectedFailures=0)
+            for family in ("iPhone", "iPad"):
+                def report(cases):
+                    return dict(devices=[dict(platform="iOS Simulator", modelName=family,
+                                              deviceId=str(UUID(int=1)))],
+                                testNodes=[dict(nodeType="Test Case", nodeIdentifier=name,
+                                                result="Passed") for name in cases])
+                runner.check_lane(family, summary, report(required), required)
+                for suite in ("HostCatalogNavigationTests", "HostNavigationTests", "PhoneSSHKeyTests"):
+                    missing = next(name for name in sorted(required) if name.startswith(suite + "/"))
+                    with self.subTest(family=family, missing=missing), self.assertRaisesRegex(ValueError, missing):
+                        runner.check_lane(family, summary, report(required - {missing}), required)
+
     def test_device_selection_rejects_reversed_families(self):
         phone, tablet = map(str, (UUID(int=1), UUID(int=2)))
         def device(udid, family):

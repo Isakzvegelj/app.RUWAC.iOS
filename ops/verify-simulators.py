@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from verify_fixture_results import check_lane, required_cases
+from verify_fixture_results import check_lane, required_cases, xctest_cases
 from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,6 +108,16 @@ def json_file(path, content):
     pending.replace(path)
 
 
+def simulator_cases(source):
+    cases = required_cases(source)
+    for suite in ("HostNavigationTests", "HostCatalogNavigationTests"):
+        cases.update(xctest_cases(source / "RUWACUITests" / f"{suite}.swift", suite))
+    key_tests = source / "RUWACTests/PhoneSSHKeyTests.swift"
+    if key_tests.exists():
+        cases.update(xctest_cases(key_tests, key_tests.stem))
+    return cases
+
+
 def run_lane(name, identifier, source, output, env, lock, required):
     bundle = output / f"{name}.xcresult"
     path = output / f"{name}-xcodebuild.log"
@@ -189,7 +199,7 @@ def verify(args):
         command(["xcodegen", "generate", "--spec", "project.yml"], cwd=source, output=output / "xcodegen.log")
         generated = source / "RUWAC.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
         require(sha256(generated) == lock, "Generation changed the Swift package lock.")
-        required = required_cases(source)
+        required = simulator_cases(source)
         for name, identifier in devices.items():
             receipt["stage"] = name
             json_file(receipt_path, receipt)
