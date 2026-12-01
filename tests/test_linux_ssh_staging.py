@@ -30,7 +30,7 @@ class SourceStagingTests(unittest.TestCase):
     def test_passing_suite_cannot_hide_a_skipped_or_duplicate_model_case(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "ExampleTests.swift"
-            path.write_text("@Test func first() {}\n@Test(.timeLimit(.minutes(1)))\n    @MainActor func second() {}\n")
+            path.write_text("@MainActor @Test func first() {}\n@Test(.timeLimit(.minutes(1)))\n    @MainActor func second() {}\n")
             first = "✔ Test first() passed after 0.001 seconds.\n"
             second = "✔ Test second() passed after 0.001 seconds.\n"
             suite = "✔ Suite ExampleTests passed after 0.001 seconds.\n"
