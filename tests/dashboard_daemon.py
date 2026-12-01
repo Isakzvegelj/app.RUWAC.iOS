@@ -48,8 +48,14 @@ def verify(binary, directory, frontend, picker):
                 raise RuntimeError("The disposable RUWAC daemon did not start")
             time.sleep(0.05)
         sessions = {}
+        trigger = directory / "change-foreground"
+        if frontend:
+            os.mkfifo(trigger, mode=0o600)
         for label in ("Station one", "Station two"):
-            route = request("session.create", {"name": label, "argv": ["/bin/sleep", "60"]})
+            argv = ["/bin/sleep", "60"]
+            if frontend and label == "Station one":
+                argv = ["/bin/sh", "-c", 'IFS= read -r event < "$1" && exec /bin/sleep 60', "dashboard", str(trigger)]
+            route = request("session.create", {"name": label, "argv": argv})
             sessions[route["pane"]] = (route["session"], route["window"], label)
         page = request("job.list", {"offset": 0, "limit": 32})
         assert page["offset"] == 0 and page["next_offset"] is None and page["membership"]
@@ -70,8 +76,8 @@ def verify(binary, directory, frontend, picker):
                 sources.extend([protocol / "ThreadPicker.swift", protocol / "SavedThreads.swift"])
                 flags = ["-D", "DASHBOARD_PICKER"]
             subprocess.run([frontend, "-interpret", "-swift-version", "6", "-module-cache-path", directory / "modules",
-                            *flags, *sources, "--", binary, socket], env={**os.environ, **environment}, check=True, timeout=60)
-            print("Swift dashboard rows matched each live job on the original daemon.")
+                            *flags, *sources, "--", binary, socket, trigger], env={**os.environ, **environment}, check=True, timeout=60)
+            print("Swift dashboard rows matched live jobs and a stale row was refused after a same-PID foreground change.")
             if picker:
                 for provider, expected in [("codex", ["resume", "--all"]), ("claude", ["--resume"])]:
                     assert (directory / (provider + ".args")).read_text().splitlines() == expected

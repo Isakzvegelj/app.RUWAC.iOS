@@ -27,7 +27,7 @@ enum DashboardCheckError: Error { case setup, inventory, route, replaced }
 
 func check() async throws {
     let args = CommandLine.arguments
-    guard args.count == 3 else { throw DashboardCheckError.setup }
+    guard args.count == 4 else { throw DashboardCheckError.setup }
     let client = RuwacClient(transport: FixtureCLI(binary: URL(fileURLWithPath: args[1]), socket: args[2]))
     let rows = try await client.dashboardJobs()
     let sessions = try await client.sessions()
@@ -46,8 +46,32 @@ func check() async throws {
         guard let session = sessions.first(where: { $0.id == row.session }) else { throw DashboardCheckError.route }
         try await verify(row, in: session)
     }
+    guard let selected = sessions.first(where: { $0.name == "Station one" }),
+          let original = rows.first(where: { $0.session == selected.id }),
+          original.foreground?.command != "sleep" else { throw DashboardCheckError.route }
+    let trigger = try FileHandle(forWritingTo: URL(fileURLWithPath: args[3]))
+    try trigger.write(contentsOf: Data("switch\n".utf8))
+    try trigger.close()
+    let pane = RuwacPane(id: original.pane, window: original.window, ended: false)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while true {
+        let changed = try await client.terminalJob(session: selected, pane: pane)
+        if changed.foreground?.command == "sleep" {
+            guard changed.pid == original.pid, changed.started == original.started,
+                  changed.foreground?.pid == original.foreground?.pid else { throw DashboardCheckError.replaced }
+            do {
+                try original.verifySelection(changed)
+                throw DashboardCheckError.replaced
+            } catch DashboardError.selectionChanged {}
+            break
+        }
+        guard ContinuousClock.now < deadline else { throw DashboardCheckError.route }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    let refreshed = try await client.dashboardJobs()
+    guard let replacement = refreshed.first(where: { $0.pane == original.pane }) else { throw DashboardCheckError.route }
+    try await verify(replacement, in: selected)
     #if DASHBOARD_PICKER
-    guard let selected = sessions.first(where: { $0.name == "Station one" }) else { throw DashboardCheckError.route }
     for provider in [ThreadProvider.codex, .claude] {
         let opened = try await client.openThreadPicker(provider, in: selected, operation: UUID())
         let updated = try await client.dashboardJobs()
