@@ -213,3 +213,47 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         }
     }
 }
+
+extension SSHDiscoveryNavigationTests {
+    @MainActor
+    func testManualRefreshUpdatesFullscreenWhileAutomaticRefreshIsPaused() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "interactive")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let toggle = app.switches["Auto-refresh output"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+        let inline = app.staticTexts["snapshot-output"]
+        let previous = inline.label
+        if toggle.switches.firstMatch.exists { toggle.switches.firstMatch.tap() } else { toggle.tap() }
+        func waitForNextCapture(_ element: XCUIElement, after label: String) {
+            let update = NSPredicate(format: "label != %@ AND label CONTAINS %@", label, "Live tick")
+            let changed = XCTNSPredicateExpectation(predicate: update, object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+        }
+        waitForNextCapture(inline, after: previous)
+        app.buttons["Fullscreen terminal"].tap()
+        let output = app.staticTexts["fullscreen-snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Live tick"))
+        let before = output.label
+        let paused = app.staticTexts["Auto-refresh paused · Connected"].firstMatch
+        XCTAssertTrue(paused.waitForExistence(timeout: 8))
+        let refresh = app.buttons["fullscreen-refresh"]
+        XCTAssertTrue(refresh.isEnabled)
+        refresh.tap()
+        waitForNextCapture(output, after: before)
+        XCTAssertTrue(paused.exists)
+        let after = output.label
+        app.buttons["Exit fullscreen"].tap()
+        XCTAssertTrue(inline.waitForExistence(timeout: 8))
+        XCTAssertEqual(inline.label, after)
+    }
+}
