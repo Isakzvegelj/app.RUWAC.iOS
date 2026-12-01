@@ -45,11 +45,6 @@ final class PaneTranscripts {
         }
     }
 
-    static func verifyTarget(host: SavedHost, reviewed: TerminalJob, current: TerminalJob) throws {
-        guard let original = Key(host: host, job: reviewed), original == Key(host: host, job: current),
-              reviewed == current else { throw TerminalInputError.targetChanged }
-    }
-
     private var values: [Key: String] = [:]
 
     func save(_ transcript: String, host: SavedHost, job: TerminalJob) {

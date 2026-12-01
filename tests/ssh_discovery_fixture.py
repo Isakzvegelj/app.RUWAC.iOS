@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect"}
+INTERACTIVE = {"dictation-target", "interactive", "changed-target", "lost-paste", "reconnect"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -102,10 +102,13 @@ class Terminal:
                 assert operation is None and params == {"pane": RUNNING_PANE}
                 count = self.jobs.get(username, 0) + 1
                 self.jobs[username] = count
+                command = "fixture-shell"
+                if username == "dictation-target":
+                    command = "agent-e\u0301" if count % 3 == 0 else "agent-é"
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
-                                       "command": "fixture-shell"}}
+                                       "command": command}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])

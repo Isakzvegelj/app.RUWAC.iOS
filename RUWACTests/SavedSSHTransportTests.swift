@@ -118,6 +118,23 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
+    func testDictationReviewChecksTheLiveCommandBytesWithoutTerminalWriteAccess() async throws {
+        let fixture = try Fixture.read()
+        let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "dictation-target"),
+                                                              credential: .password(fixture.password)))
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
+        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
+                             window: "window_" + String(repeating: "1", count: 32), ended: false)
+        let target = try await client.terminalJob(session: session, pane: pane)
+        try await client.verify(target, session: session, pane: pane)
+        do {
+            try await client.verify(target, session: session, pane: pane)
+            XCTFail("Changing the live command bytes must invalidate transcript review")
+        } catch let error as TerminalInputError {
+            XCTAssertEqual(error, .targetChanged)
+        }
+    }
+
     func testInputChecksForegroundAndNeverContinuesAfterAnUncertainPaste() async throws {
         let fixture = try Fixture.read()
         let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")

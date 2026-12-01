@@ -45,17 +45,16 @@ struct PaneDictationTests {
     }
 
     @MainActor @Test func addingDictationRequiresTheOriginalLiveForeground() throws {
-        let host = SavedHost(name: "Host", hostname: "node", username: "test")
         func job(command: String = "agent-é", pid: Int = 41, started: UInt64 = 2,
                  phase: String = "running") -> TerminalJob {
             TerminalJob(session: "s", window: "w", pane: "p", pid: 40, started: started,
                         phase: phase, ended: false, foreground: .init(pid: pid, command: command))
         }
         let original = job()
-        try PaneTranscripts.verifyTarget(host: host, reviewed: original, current: job())
+        try original.verifyInputTarget(job())
         for replacement in [job(command: "agent-e\u{301}"), job(pid: 42), job(started: 3), job(phase: "exited")] {
             #expect(throws: TerminalInputError.targetChanged) {
-                try PaneTranscripts.verifyTarget(host: host, reviewed: original, current: replacement)
+                try original.verifyInputTarget(replacement)
             }
         }
     }

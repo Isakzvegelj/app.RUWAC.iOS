@@ -173,11 +173,10 @@ struct SavedPaneOutputView: View {
         let recording = dictation
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
         do {
-            let current = try await client.terminalJob(session: session, pane: terminal.pane)
+            try await client.verify(target, session: session, pane: terminal.pane)
             try Task.checkCancellation()
             guard transcriptReview == review, scenePhase == .active, recording === dictation,
                   job == target, snapshot?.ended == false else { return }
-            try PaneTranscripts.verifyTarget(host: host, reviewed: target, current: current)
             dictationNotice = nil
             if recording.transcript.isEmpty {
                 await recording.start()
