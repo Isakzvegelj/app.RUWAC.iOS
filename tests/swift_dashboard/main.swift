@@ -74,7 +74,14 @@ func check() async throws {
     #if DASHBOARD_PICKER
     for provider in [ThreadProvider.codex, .claude] {
         let opened = try await client.openThreadPicker(provider, in: selected, operation: UUID())
-        let updated = try await client.dashboardJobs()
+        let label = provider == .codex ? "Codex" : "Claude Code"
+        let deadline = ContinuousClock.now + .seconds(5)
+        var updated = try await client.dashboardJobs()
+        while !updated.contains(where: { $0.pane == opened.id && $0.provider == label }) {
+            guard ContinuousClock.now < deadline else { throw DashboardCheckError.route }
+            try await Task.sleep(for: .milliseconds(25))
+            updated = try await client.dashboardJobs()
+        }
         guard let picker = updated.first(where: { $0.pane == opened.id }), picker.session == selected.id,
               picker.window == opened.window, picker.windowName == provider.windowTitle,
               !rows.contains(where: { $0.pane == picker.pane }) else { throw DashboardCheckError.route }
