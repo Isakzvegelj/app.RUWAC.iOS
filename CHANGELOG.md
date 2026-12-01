@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read recent terminal output aloud from the terminal options. Keep concealed ANSI text masked or silent.
 - Switch existing sessions and windows directly from a saved terminal, with cached output and a separate draft for each pane.
 
 ## v0.2.14i4 - 2026-12-01 - ios

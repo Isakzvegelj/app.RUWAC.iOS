@@ -2,6 +2,31 @@ import Testing
 @testable import RUWAC
 
 struct TerminalOutputTests {
+    @Test func readAloudUsesOnlyRecentVisibleSnapshotText() {
+        let output = TerminalOutput(" A\u{1b}[8msecret\u{1b}[28mB\u{1b}]0;title\u{7}\n", format: .ansi)
+        #expect(output.speechExcerpt == "AB")
+        let recent = String(repeating: "界", count: 3999) + "👩‍💻"
+        #expect(TerminalOutput("old" + recent + "\n", format: .ansi).speechExcerpt == recent)
+        #expect(TerminalOutput(" \n", format: .plain).speechExcerpt.isEmpty)
+    }
+
+    @Test func concealedRunsStayMaskedInSelectableTextAndAccessibility() {
+        let output = TerminalOutput("A\u{1b}[8m界👩‍💻\t\nB\u{1b}[28mC", format: .ansi)
+        #expect(output.plainText == "A  \t\n C")
+        #expect(output.runs.map(\.displayText).joined() == output.plainText)
+        #expect(output.speechExcerpt == "A\t\nC")
+    }
+
+    @Test func plainAndLegacySnapshotsRespectEmbeddedConcealAndReset() {
+        for format: CaptureFormat? in [.plain, nil] {
+            let input = "A\u{1b}[38;5;8mB\u{1b}[31;8mhidden\nline\u{1b}[28mC\u{1b}[8mX\u{1b}[mD"
+            let output = TerminalOutput(input, format: format)
+            #expect(output.speechExcerpt == "AB\nCD")
+            #expect(output.plainText == "AB      \n    C D")
+            #expect(output.runs.allSatisfy { $0.style.foreground == nil })
+        }
+    }
+
     @Test func rendersNamedIndexedAndRGBColorsAndResets() {
         let output = TerminalOutput(
             "\u{1b}[0;1;92mPass\u{1b}[0;38;5;39;48;2;1;2;3m ž 界 é\u{1b}[m\n👩‍💻",
@@ -34,6 +59,6 @@ struct TerminalOutputTests {
             ),
             .init(text: " Plain", style: .init()),
         ])
-        #expect(TerminalOutput(input, format: nil).runs == [.init(text: "Styled Plain", style: .init())])
+        #expect(TerminalOutput(input, format: nil).plainText == "       Plain")
     }
 }

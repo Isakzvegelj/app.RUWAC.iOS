@@ -8,6 +8,11 @@ struct TerminalOutput {
     struct Run: Equatable {
         var text: String
         let style: Style
+
+        var displayText: String {
+            guard style.hidden else { return text }
+            return String(text.map { $0 == "\n" || $0 == "\t" ? $0 : " " })
+        }
     }
 
     struct Style: Equatable {
@@ -103,6 +108,17 @@ struct TerminalOutput {
     let runs: [Run]
     let plainText: String
 
+    var speechExcerpt: String {
+        let visible = runs.reduce(into: "") { text, run in
+            if run.style.hidden {
+                text.append(contentsOf: run.text.filter { $0 == "\n" || $0 == "\t" })
+            } else {
+                text.append(contentsOf: run.text)
+            }
+        }
+        return String(visible.trimmingCharacters(in: .whitespacesAndNewlines).suffix(4_000))
+    }
+
     init(_ raw: String, format: CaptureFormat?) {
         let scalars = raw.unicodeScalars
         var cursor = scalars.startIndex
@@ -114,9 +130,10 @@ struct TerminalOutput {
             let scalar = scalars[cursor]
             scalars.formIndex(after: &cursor)
             if let parameters = Self.consumeEscape(scalar, in: scalars, cursor: &cursor) {
-                guard format == .ansi, !parameters.isEmpty else { continue }
+                guard !parameters.isEmpty else { continue }
                 var nextStyle = style
                 nextStyle.apply(parameters)
+                if format != .ansi { nextStyle = Style(hidden: nextStyle.hidden) }
                 if nextStyle != style {
                     if !text.isEmpty { runs.append(Run(text: String(text), style: style)) }
                     text.removeAll(keepingCapacity: true)
@@ -130,7 +147,7 @@ struct TerminalOutput {
         }
         if !text.isEmpty { runs.append(Run(text: String(text), style: style)) }
         self.runs = runs
-        plainText = runs.map(\.text).joined()
+        plainText = runs.map(\.displayText).joined()
     }
 
     /// Returns nil for ordinary text and an empty string for consumed non-SGR controls.
@@ -200,7 +217,7 @@ struct TerminalOutput {
             var paper = style.background.map(Self.color) ?? background
             if style.inverse { swap(&ink, &paper) }
 
-            var segment = AttributedString(run.text)
+            var segment = AttributedString(run.displayText)
             segment.foregroundColor = style.hidden ? paper : ink.opacity(style.dim ? 0.65 : 1)
             if style.inverse || style.background != nil { segment.backgroundColor = paper }
             var font = Font.system(.body, design: .monospaced)
