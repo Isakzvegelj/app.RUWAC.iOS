@@ -43,7 +43,7 @@ def verify_model_cases(sources, output):
     expected = Counter()
     for path in sources:
         source = path.read_text()
-        names = re.findall(r"^\s*@Test\s+(?:@MainActor\s+)?func\s+(\w+)\(", source, re.M)
+        names = re.findall(r"^\s*@Test(?:\([^\n]*\))?\s+(?:@MainActor\s+)?func\s+(\w+)\(", source, re.M)
         declarations = re.findall(r"^\s*@Test\b", source, re.M)
         if not names or len(names) != len(declarations):
             raise RuntimeError(f"Unrecognized Swift Testing declaration in {path.name}")
