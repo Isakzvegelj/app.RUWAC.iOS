@@ -115,11 +115,6 @@ struct SavedPaneOutputView: View {
         }
     }
 
-    private var reviewTitle: String {
-        if let folder = proposed?.target.foreground?.cwd { return "Send to this terminal?\n" + folder }
-        return "Send to this terminal?"
-    }
-
     private var confirmationTitle: String {
         if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
         return "Paste and Send Enter"
@@ -255,6 +250,11 @@ struct SavedPaneOutputView: View {
         guard inputEnabled, let job else { return }
         proposed = ProposedInput(input: input, target: job)
         confirming = true
+    }
+
+    private var reviewTitle: String {
+        if let folder = proposed?.target.foreground?.cwd { return "Send to this terminal?\n" + folder }
+        return "Send to this terminal?"
     }
 
     private func confirmSend() {
