@@ -1,16 +1,19 @@
 """Check the dashboard's job.list contract against a disposable Linux RUWAC daemon."""
 
+import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import time
 import uuid
 
 
-def verify(binary, directory):
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def verify(binary, directory, frontend, picker):
     socket = directory / "engine.sock"
     command = [str(binary), "--socket", str(socket)]
     environment = {"HOME": str(directory), "PATH": os.defpath, "LANG": "C.UTF-8", "TERM": "xterm"}
@@ -19,6 +22,13 @@ def verify(binary, directory):
         location.mkdir(mode=0o700)
         key = "XDG_RUNTIME_DIR" if kind == "RUNTIME" else f"XDG_{kind}_HOME"
         environment[key] = str(location)
+
+    if picker:
+        environment["PATH"] = str(directory) + os.pathsep + os.defpath
+        for provider in ("codex", "claude"):
+            fixture = directory / provider
+            fixture.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/' + provider + '.args"\nread -r line\n')
+            fixture.chmod(0o700)
 
     def request(method, params):
         identifier = str(uuid.uuid4())
@@ -51,6 +61,21 @@ def verify(binary, directory):
             assert target["session"] == job["session"] and target["pid"] == job["pid"]
         assert not sessions
         print("Two existing PTYs discovered across sessions, with exact window, pane and process identity.")
+        if frontend:
+            protocol = ROOT / "RUWAC/Protocol"
+            sources = [ROOT / "tests/swift_dashboard/main.swift", protocol / "RuwacClient.swift",
+                       protocol / "TerminalInput.swift", protocol / "DashboardJob.swift"]
+            flags = []
+            if picker:
+                sources.extend([protocol / "ThreadPicker.swift", protocol / "SavedThreads.swift"])
+                flags = ["-D", "DASHBOARD_PICKER"]
+            subprocess.run([frontend, "-interpret", "-swift-version", "6", "-module-cache-path", directory / "modules",
+                            *flags, *sources, "--", binary, socket], env={**os.environ, **environment}, check=True, timeout=60)
+            print("Swift dashboard rows matched each live job on the original daemon.")
+            if picker:
+                for provider, expected in [("codex", ["resume", "--all"]), ("claude", ["--resume"])]:
+                    assert (directory / (provider + ".args")).read_text().splitlines() == expected
+                print("Both Swift picker launches appeared in the dashboard and retained the original session PTYs.")
     finally:
         if daemon.poll() is None:
             daemon.terminate()
@@ -62,5 +87,12 @@ def verify(binary, directory):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--frontend", type=Path, help="Run the native Swift client with this swift-frontend executable")
+    parser.add_argument("--picker", action="store_true", help="Also test the interactive picker when its sources are included")
+    args = parser.parse_args()
+    if args.picker and not args.frontend:
+        parser.error("--picker requires --frontend")
     with tempfile.TemporaryDirectory(dir=".", prefix=".dashboard-") as work:
-        verify(Path(sys.argv[1]).resolve(strict=True), Path(work).resolve())
+        verify(args.binary.resolve(strict=True), Path(work).resolve(), args.frontend, args.picker)
