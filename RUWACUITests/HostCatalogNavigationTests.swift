@@ -95,6 +95,44 @@ final class HostCatalogNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSavedHostEditorAndConfirmedRemoval() {
+        let app = isolatedApp()
+        app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = """
+            {"schema":"ruwac.hosts.v1","hosts":[
+              {"id":"node","name":"Editable fixture","hostname":"edit.example","username":"user"}
+            ]}
+            """
+        app.launch()
+        app.buttons["Import JSON"].tap()
+        let importHosts = app.buttons["Import Hosts"]
+        XCTAssertTrue(importHosts.waitForExistence(timeout: 8))
+        importHosts.tap()
+        let host = app.staticTexts["Editable fixture"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 8))
+        host.tap()
+
+        let edit = app.buttons["edit-saved-host"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        edit.tap()
+        let editor = app.navigationBars["Edit Host"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.textFields["host-name"].value as? String, "Editable fixture")
+        editor.buttons["Cancel"].tap()
+
+        let remove = app.buttons["remove-saved-host"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        remove.tap()
+        let confirmation = app.alerts["Remove Saved Host?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        remove.tap()
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        confirmation.buttons["Remove Host"].tap()
+        XCTAssertTrue(app.staticTexts["No saved hosts"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     private func isolatedApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString

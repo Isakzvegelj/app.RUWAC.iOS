@@ -138,6 +138,85 @@ struct HostCatalogTests {
         #expect(try Data(contentsOf: url) == unreadable)
     }
 
+    @Test @MainActor func byteDistinctSocketEditsClearTrustWithoutChangingTheBookmarkID() throws {
+        let url = temporaryCatalogFile()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = HostCatalog(file: url)
+        var saved = SavedHost(name: "Node", hostname: "node.example", username: "operator", socket: "/tmp/café ")
+        saved.fingerprint = "SHA256:" + String(repeating: "A", count: 43)
+        try catalog.add(saved)
+
+        var edited = saved
+        edited.socket = "/tmp/cafe\u{301} "
+        try catalog.update(edited, replacing: saved)
+
+        let persisted = try #require(HostCatalog(file: url).hosts.first)
+        #expect(persisted.id == saved.id)
+        #expect(persisted.socket.utf8.elementsEqual(edited.socket.utf8))
+        #expect(persisted.fingerprint.isEmpty)
+    }
+
+    @Test @MainActor func metadataEditsKeepStableIdentityAndOnlyKeepPinsForTheSameEndpoint() throws {
+        let url = temporaryCatalogFile()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = HostCatalog(file: url)
+        var saved = SavedHost(name: "Node", hostname: "node.example", port: 22, username: "operator")
+        saved.fingerprint = "SHA256:" + String(repeating: "A", count: 43)
+        try catalog.add(saved)
+
+        var draft = saved
+        draft.id = "changed-id"
+        draft.name = "Renamed node"
+        draft.hostname = "NODE.example"
+        draft.fingerprint = "SHA256:" + String(repeating: "B", count: 43)
+        try catalog.update(draft, replacing: saved)
+        let updated = try #require(catalog.hosts.first)
+        #expect(updated.id == saved.id)
+        #expect(updated.name == draft.name)
+        #expect(updated.socket == draft.socket)
+        #expect(updated.fingerprint == saved.fingerprint)
+
+        draft.username = "other"
+        try catalog.update(draft, replacing: updated)
+        let differentAccount = try #require(catalog.hosts.first)
+        #expect(differentAccount.id == saved.id)
+        #expect(differentAccount.username == "other")
+        #expect(differentAccount.fingerprint.isEmpty)
+        #expect(HostCatalog(file: url).hosts == [differentAccount])
+
+        try catalog.confirmFingerprint(saved.fingerprint, for: differentAccount)
+        let pinnedAccount = try #require(catalog.hosts.first)
+        draft.port = 2222
+        try catalog.update(draft, replacing: pinnedAccount)
+        #expect(catalog.hosts.first?.port == 2222)
+        #expect(catalog.hosts.first?.fingerprint == "")
+    }
+
+    @Test @MainActor func staleHostChangesCannotWriteOrRemoveAReplacement() throws {
+        let url = temporaryCatalogFile()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = HostCatalog(file: url)
+        let saved = SavedHost(name: "Original", hostname: "node.example", username: "operator")
+        let other = SavedHost(name: "Other", hostname: "other.example", username: "operator")
+        try catalog.add(saved)
+        try catalog.add(other)
+
+        var edited = saved
+        edited.name = "Updated"
+        try catalog.update(edited, replacing: saved)
+        let before = try Data(contentsOf: url)
+        #expect(throws: HostCatalogError.self) { try catalog.update(saved, replacing: saved) }
+        #expect(throws: HostCatalogError.self) { try catalog.remove(saved) }
+        var invalid = edited
+        invalid.port = 0
+        #expect(throws: HostCatalogError.self) { try catalog.update(invalid, replacing: edited) }
+        #expect(try Data(contentsOf: url) == before)
+
+        try catalog.remove(edited)
+        #expect(catalog.hosts == [other])
+        #expect(HostCatalog(file: url).hosts == [other])
+    }
+
     private func file(_ rows: String) -> Data {
         Data(#"{"schema":"ruwac.hosts.v1","hosts":[\#(rows)]}"#.utf8)
     }
