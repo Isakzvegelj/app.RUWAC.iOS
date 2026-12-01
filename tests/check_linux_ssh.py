@@ -162,6 +162,8 @@ def verify(build_root, daemon=None, allow_input=False):
             except subprocess.TimeoutExpired:
                 fixture.kill()
                 fixture.wait(timeout=3)
+    if allow_input:
+        print("Verified exact bracketed paste bytes, one separately approved Enter on PTY A, and zero input on PTY B.")
 
 
 if __name__ == "__main__":
