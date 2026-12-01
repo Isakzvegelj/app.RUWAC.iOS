@@ -79,6 +79,50 @@ struct SavedSSHTransport: RuwacTransport {
         }
     }
 
+    func resolvedPaneHost() async throws -> SavedHost {
+        try host.validate(requireUsername: true)
+        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
+        guard host.socket.isEmpty else { return host }
+        // The delimiter survives the SSH response handler's newline trimming.
+        let command = #"if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else "#
+            + executableCommand(arguments: " engine status --json") + "; fi"
+        let response: Data
+        do {
+            response = try await SSHOperation(host: host, credential: credential, input: Data(), command: command).run()
+        } catch SavedSSHError.remoteFailure {
+            return host
+        }
+        var pinned = host
+        pinned.socket = try Self.paneSocket(from: response)
+        return pinned
+    }
+
+    static func paneSocket(from response: Data) throws -> String {
+        struct Engine: Decodable {
+            struct Status: Decodable {
+                struct Machine: Decodable {
+                    let route_for_new_sessions: String
+                }
+                let machine: Machine?
+            }
+            let version: Int
+            let result: Status
+        }
+
+        let path: String
+        if response.last == 0 {
+            guard let override = String(data: response.dropLast(), encoding: .utf8) else { throw SavedSSHError.invalidReply }
+            path = override
+        } else {
+            guard let engine = try? JSONDecoder().decode(Engine.self, from: response),
+                  engine.version == 0 else { throw SavedSSHError.invalidReply }
+            guard let machine = engine.result.machine else { return "" }
+            path = machine.route_for_new_sessions
+        }
+        guard path.hasPrefix("/"), path.utf8.count <= 107, !path.containsISOControl else { throw SavedSSHError.invalidReply }
+        return path
+    }
+
     private func shellQuote(_ argument: String) -> String {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
@@ -133,7 +177,7 @@ struct SavedSSHTransport: RuwacTransport {
     }
 
     func attachReviewedImage(_ review: PaneImageReview, session: RuwacSession, pane: RuwacPane) async throws -> PaneImageReceipt {
-        guard host == review.host, host.socket.utf8.elementsEqual(review.host.socket.utf8),
+        guard !host.socket.isEmpty, host == review.host, host.socket.utf8.elementsEqual(review.host.socket.utf8),
               !host.fingerprint.isEmpty else { throw TerminalInputError.targetChanged }
         let client = RuwacClient(transport: self)
         let fresh = try await client.imageTarget(session: session, pane: pane, reviewedJob: review.agent.process)
@@ -166,6 +210,10 @@ struct SavedSSHTransport: RuwacTransport {
 
     private func command(for verb: Verb) -> String {
         let arguments = (host.socket.isEmpty ? "" : " --socket \(shellQuote(host.socket))") + " " + verb.rawValue
+        return executableCommand(arguments: arguments)
+    }
+
+    private func executableCommand(arguments: String) -> String {
         guard host.executable == SavedHost.defaultExecutable else {
             return "exec \(shellQuote(host.executable))" + arguments
         }

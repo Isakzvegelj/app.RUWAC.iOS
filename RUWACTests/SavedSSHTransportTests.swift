@@ -196,7 +196,13 @@ final class SavedSSHTransportTests: XCTestCase {
         let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
         let image = PanePNG(bytes: bytes, sha256: "c3ec764cf81143674982800a03cd0d67764e37632c7de139da4a6e38be2e57a4", width: 1, height: 1)
         for username in ["image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued"] {
-            let host = fixture.host(username: username)
+            var host = fixture.host(username: username)
+            if username == "image-receipt" {
+                let expected = host.socket
+                host.socket = ""
+                host = try await SavedSSHTransport(host: host, credential: .password(fixture.password)).resolvedPaneHost()
+                XCTAssertEqual(host.socket, expected)
+            }
             let transport = SavedSSHTransport(host: host, credential: .password(fixture.password))
             let client = RuwacClient(transport: transport)
             let sessions = try await client.sessions()
@@ -206,6 +212,16 @@ final class SavedSSHTransportTests: XCTestCase {
             let job = try await client.terminalJob(session: session, pane: pane)
             let target = try await client.imageTarget(session: session, pane: pane, reviewedJob: job)
             if username == "image-receipt" {
+                var implicit = host
+                implicit.socket = ""
+                let unresolved = SavedSSHTransport(host: implicit, credential: .password(fixture.password))
+                do {
+                    _ = try await unresolved.attachReviewedImage(PaneImageReview(host: implicit, agent: target, image: image),
+                                                                 session: session, pane: pane)
+                    XCTFail("An unresolved daemon must not receive a reviewed image")
+                } catch let error as TerminalInputError {
+                    XCTAssertEqual(error, .targetChanged)
+                }
                 var reviewedHost = host
                 reviewedHost.socket = "/tmp/caf\u{e9}.sock"
                 var changedHost = reviewedHost
@@ -233,6 +249,17 @@ final class SavedSSHTransportTests: XCTestCase {
             }
             let latest = try await client.snapshot(of: pane, format: .plain)
             XCTAssertEqual(Int(latest.text), initialCount + 1)
+        }
+    }
+
+    func testPaneRoutePreservesExactLinuxSocketBytesAndLegacyBehavior() throws {
+        let path = "/run/user/1000/ruwac/e\u{301}.sock "
+        XCTAssertEqual(Array(try SavedSSHTransport.paneSocket(from: Data((path + "\0").utf8)).utf8), Array(path.utf8))
+        let status = #"{"version":0,"result":{"machine":{"route_for_new_sessions":"/run/ruwac/2.sock"}}}"#
+        XCTAssertEqual(try SavedSSHTransport.paneSocket(from: Data(status.utf8)), "/run/ruwac/2.sock")
+        XCTAssertEqual(try SavedSSHTransport.paneSocket(from: Data(#"{"version":0,"result":{}}"#.utf8)), "")
+        for invalid in ["\0", "relative\0", "/tmp/bad\n\0", "/" + String(repeating: "x", count: 107) + "\0"] {
+            XCTAssertThrowsError(try SavedSSHTransport.paneSocket(from: Data(invalid.utf8)))
         }
     }
 

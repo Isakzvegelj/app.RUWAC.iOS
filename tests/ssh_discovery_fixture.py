@@ -23,6 +23,7 @@ from thread_daemon_fixture import ThreadFixture
 
 
 IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued", "image-queued-ui", "image-large"}
+IMAGE_ROUTE = br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else exec '/fixture/ruwac' engine status --json; fi"""
 IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
 IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
@@ -90,7 +91,7 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
-        if self.username in IMAGE_USERS and command in {IMAGE_STAGE, COMMAND.removesuffix(b"request") + b"image-receive"}:
+        if self.username in IMAGE_USERS and command in {IMAGE_ROUTE, IMAGE_STAGE, COMMAND.removesuffix(b"request") + b"image-receive"}:
             self.image_command = command
             self.command_ready.set()
             return True
@@ -260,7 +261,11 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
             body = incoming.read(limit + 1)
         assert len(body) <= limit
         threads = thread_fixtures.get(fixture.username)
-        if fixture.image_command == IMAGE_STAGE:
+        if fixture.image_command == IMAGE_ROUTE:
+            assert not body
+            output = json.dumps({"version": 0, "result": {"machine": {"route_for_new_sessions": SOCKET}}}).encode()
+            status = 0
+        elif fixture.image_command == IMAGE_STAGE:
             assert not body
             output, status = IMAGE_DIRECTORY.encode(), 0
         elif fixture.image_command:

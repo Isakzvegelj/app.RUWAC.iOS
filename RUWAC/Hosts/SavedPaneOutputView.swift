@@ -11,6 +11,7 @@ struct SavedPaneOutputView: View {
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
+    @State private var observedHost: SavedHost?
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
     @State private var attachingImage = false
@@ -107,10 +108,10 @@ struct SavedPaneOutputView: View {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
         }
         .sheet(isPresented: $showingAttachment) {
-            if let job, let credential {
+            if let route = observedHost, !route.socket.isEmpty, let job, let credential {
                 NavigationStack {
-                    PaneImageComposer(host: host, session: session, pane: terminal.pane, paneTitle: terminal.title,
-                                      job: job, transport: SavedSSHTransport(host: host, credential: credential),
+                    PaneImageComposer(host: route, session: session, pane: terminal.pane, paneTitle: terminal.title,
+                                      job: job, transport: SavedSSHTransport(host: route, credential: credential),
                                       selected: $selectedImage, attaching: $attachingImage) { reason in
                         requireDraftInspection(reason.message)
                     }
@@ -120,7 +121,7 @@ struct SavedPaneOutputView: View {
             }
         }
         .sheet(isPresented: $showingThreads) {
-            SavedThreadsView(host: host, initialCredential: credential)
+            SavedThreadsView(host: observedHost ?? host, initialCredential: credential)
         }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
@@ -175,7 +176,7 @@ struct SavedPaneOutputView: View {
                             .disabled(!inputEnabled)
                         Button("Attach Image", systemImage: "photo.badge.plus") { showingAttachment = true }
                             .labelStyle(.iconOnly)
-                            .disabled(!inputEnabled)
+                            .disabled(!inputEnabled || observedHost?.socket.isEmpty != false)
                         Menu("Keys") {
                             ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in
                                 Button(key.rawValue) { propose(.key(key)) }
@@ -222,8 +223,16 @@ struct SavedPaneOutputView: View {
     }
 
     private func observe(using credential: SSHCredential) async {
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
         do {
+            let route: SavedHost
+            if let observedHost {
+                route = observedHost
+            } else {
+                route = try await SavedSSHTransport(host: host, credential: credential).resolvedPaneHost()
+                try Task.checkCancellation()
+                observedHost = route
+            }
+            let client = RuwacClient(transport: SavedSSHTransport(host: route, credential: credential))
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
@@ -286,7 +295,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func deliver(_ action: PendingInput) async {
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
+        let client = RuwacClient(transport: SavedSSHTransport(host: observedHost ?? host, credential: action.credential, allowsTerminalInput: true))
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
