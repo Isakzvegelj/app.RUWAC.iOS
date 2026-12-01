@@ -5,7 +5,7 @@ import Speech
 
 @MainActor
 @Observable
-final class PaneDictation {
+final class PaneDictation: PaneAudioParticipant {
     enum Phase: Equatable {
         case idle, authorizing, recording, finishing
     }
@@ -33,6 +33,7 @@ final class PaneDictation {
             issue = "On-device dictation is unavailable for this language or device."
             return
         }
+        PaneAudioFocus.shared.claim(self)
         let id = UUID()
         attempt = id
         phase = .authorizing
@@ -114,6 +115,8 @@ final class PaneDictation {
                                           : "Dictation was interrupted. Review the captured transcript.")
     }
 
+    func stopForAudioHandoff() { suspend() }
+
     func suspend() {
         if phase != .idle { finish() }
     }
@@ -153,6 +156,7 @@ final class PaneDictation {
         recognizer = nil
         self.issue = issue
         phase = .idle
+        PaneAudioFocus.shared.release(self)
     }
 
     private nonisolated func resultHandler(for id: UUID)
