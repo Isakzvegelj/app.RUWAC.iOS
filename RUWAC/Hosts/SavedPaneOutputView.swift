@@ -14,6 +14,7 @@ struct SavedPaneOutputView: View {
     @State private var job: TerminalJob?
     @State private var dictation = PaneDictation()
     @State private var dictationNotice: String?
+    @State private var transcriptReview: UUID?
     @State private var draft = ""
     @State private var colors = true
     @State private var live = true
@@ -89,13 +90,19 @@ struct SavedPaneOutputView: View {
             guard let pending else { return }
             await deliver(pending)
         }
+        .task(id: transcriptReview) {
+            guard let transcriptReview else { return }
+            await addReviewedTranscript(transcriptReview)
+        }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { transcriptReview = nil }
             if phase == .background { dictation.suspend() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
             dictation.handleInterruption($0)
         }
         .onDisappear {
+            transcriptReview = nil
             dictation.suspend()
             if let identity {
                 paneTranscripts.save(dictation.transcript, host: host, job: identity)
@@ -125,15 +132,15 @@ struct SavedPaneOutputView: View {
             .disabled(pending != nil || scenePhase != .active)
         case .idle:
             Button("Add to Draft", systemImage: "text.append") {
-                do {
-                    draft = try PaneSpeechText.append(dictation.transcript, to: draft)
-                    dictationNotice = nil
-                    dictation.discardTranscript()
-                } catch {
-                    dictationNotice = error.localizedDescription
-                }
+                transcriptReview = UUID()
             }
-            Button("Discard Transcript", role: .destructive) { dictation.discardTranscript() }
+            .disabled(transcriptReview != nil || job == nil || credential == nil || scenePhase != .active)
+            if transcriptReview != nil { ProgressView("Checking terminal…") }
+            Button("Discard Transcript", role: .destructive) {
+                transcriptReview = nil
+                dictationNotice = nil
+                dictation.discardTranscript()
+            }
         case .authorizing:
             ProgressView("Preparing Dictation…")
             Button("Cancel Dictation") { dictation.cancel() }
@@ -153,6 +160,25 @@ struct SavedPaneOutputView: View {
             Text(issue).font(.footnote).foregroundStyle(.secondary)
         }
         if let dictationNotice { Text(dictationNotice).font(.footnote) }
+    }
+
+    private func addReviewedTranscript(_ review: UUID) async {
+        defer { if transcriptReview == review { transcriptReview = nil } }
+        guard let target = job, let credential, scenePhase == .active else { return }
+        let recording = dictation
+        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+        do {
+            let current = try await client.terminalJob(session: session, pane: terminal.pane)
+            try Task.checkCancellation()
+            guard transcriptReview == review, scenePhase == .active, recording === dictation,
+                  job == target, snapshot?.ended == false else { return }
+            try PaneTranscripts.verifyTarget(host: host, reviewed: target, current: current)
+            draft = try PaneSpeechText.append(recording.transcript, to: draft)
+            recording.discardTranscript()
+            dictationNotice = nil
+        } catch {
+            if transcriptReview == review && !Task.isCancelled { dictationNotice = error.localizedDescription }
+        }
     }
 
     private var confirmationTitle: String {
@@ -215,6 +241,7 @@ struct SavedPaneOutputView: View {
 
     private func reconnect() {
         guard pending == nil else { return }
+        transcriptReview = nil
         if host.auth == .password {
             passwordPrompt = true
         } else {
@@ -224,6 +251,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func connect(_ credential: SSHCredential) {
+        transcriptReview = nil
         dictation.suspend()
         failure = nil
         job = nil
@@ -233,6 +261,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func disconnect(_ error: any Error) {
+        transcriptReview = nil
         dictation.suspend()
         failure = error.localizedDescription
         credential = nil
