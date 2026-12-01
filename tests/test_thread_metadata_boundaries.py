@@ -32,7 +32,7 @@ class ThreadMetadataBoundaries(unittest.TestCase):
             with sqlite3.connect(home / "state_5.sqlite") as db:
                 db.execute("CREATE TABLE threads(id, title, cwd, updated_at, archived, source)")
                 db.execute("INSERT INTO threads VALUES(?,?,?,?,?,?)",
-                           (identity, "SQLite title", "/project", 1, 0, "cli"))
+                           (identity, "SQLite title", str(home.resolve()), 1, 0, "cli"))
             with patch.object(Path, "open", side_effect=FileNotFoundError):
                 page = helper.listing({"query": "SQLite title"}, "codex")
             self.assertEqual([row["id"] for row in page["threads"]], [identity])
@@ -65,3 +65,24 @@ class ThreadMetadataBoundaries(unittest.TestCase):
         # The suffix parses as standalone JSON. The non-newline boundary makes it part of another line.
         tail = b'{"cwd":"/partial"}\n'.ljust(65535, b" ")
         self.assertEqual(self.metadata(b" " * 72000 + b"x" + tail)["folder"], "/old")
+
+    def test_listing_uses_the_folder_from_the_complete_transcript_record(self):
+        identity = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        with tempfile.TemporaryDirectory(dir=".") as scratch:
+            config = Path(scratch).resolve()
+            project = config / "projects" / "fixture"
+            current = config / "Current project"
+            previous = config / "Previous project"
+            project.mkdir(parents=True)
+            current.mkdir()
+            previous.mkdir()
+            (project / "sessions-index.json").write_text(json.dumps({"entries": [
+                {"sessionId": identity, "customTitle": "Reviewed thread", "projectPath": str(previous), "isSidechain": False}
+            ]}))
+            transcript = project / (identity + ".jsonl")
+            record = json.dumps({"sessionId": identity, "cwd": str(current)}).encode() + b"\n"
+            transcript.write_bytes(b" " * 65529 + b"\n" + record)
+            with patch.dict(helper.os.environ, CLAUDE_CONFIG_DIR=str(config)):
+                row, = helper.listing({"query": "Reviewed thread"}, "claude")["threads"]
+                self.assertEqual((row["folder"], row["resumable"]), (str(current), True))
+                self.assertFalse(helper.listing({"query": str(previous)}, "claude")["threads"])
