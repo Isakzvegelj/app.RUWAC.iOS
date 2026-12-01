@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import uuid
@@ -41,7 +42,7 @@ class ThreadFixture:
     def seed(self):
         codex = self.home / ".codex"
         codex.mkdir()
-        with sqlite3.connect(codex / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(codex / "state_5.sqlite")) as db, db:
             db.execute("CREATE TABLE threads(id TEXT, title TEXT, cwd TEXT, updated_at INTEGER, archived INTEGER, source TEXT)")
             sample = [
                 (CODEX_ID, "Original Codex label", str(self.project), 1_800_000_000, 1, '"cli"'),
@@ -127,26 +128,34 @@ def run_daemon():
             result = [{"id": entry["session"], "name": entry["name"]} for entry in state]
         elif method == "pane.list":
             result = [pane_row(item) for item in state if item["session"] == params["session"]]
+        elif method == "job.query":
+            entry, = [item for item in state if item["pane"] == params["pane"]]
+            result = dict(session=entry["session"], pane=entry["pane"], pid=920,
+                          pane_ended=entry["ended"], cwd=entry["cwd"])
         else:
             assert method == "session.create"
             assert set(params) == {"name", "argv"}
             uuid.UUID(query["idempotency_key"])
-            helper, login, script, label, folder, identity = params["argv"]
+            helper, login, script, label, folder, identity, reviewed, interpreter = params["argv"]
             assert (helper, login, label) == ("bash", "-lic", "ruwac-phone-thread")
             assert folder == str(directory / "thread-home" / "Project O'Neil & team")
-            expected = {CODEX_ID: ('cd -- "$1" && exec codex resume "$2"', "codex"),
-                        CLAUDE_ID: ('cd -- "$1" && exec claude --resume "$2"', "claude")}
+            info = Path(folder).stat()
+            assert Path(interpreter).resolve() == Path(sys.executable).resolve()
+            assert reviewed == f"{info.st_dev}:{info.st_ino}"
+            check = """cd -P -- "$1" && [[ "$("$4" -c 'import os; info = os.stat("."); print(f"{info.st_dev}:{info.st_ino}")')" == "$3" ]] && """
+            expected = {CODEX_ID: (check + 'exec codex resume "$2"', "codex"),
+                        CLAUDE_ID: (check + 'exec claude --resume "$2"', "claude")}
             assert script == expected[identity][0]
             assert params["name"].startswith(f"{expected[identity][1]}-{identity}")
             assert not any(item["name"] == params["name"] for item in state)
             entry = {key: key + "_" + uuid.uuid4().hex for key in ("session", "window", "pane")}
-            state.append(dict(entry, ended=False, name=params["name"]))
+            state.append(dict(entry, ended=False, name=params["name"], cwd=folder))
             stream.seek(0)
             json.dump(state, stream)
             stream.truncate()
             result = entry
             with (directory / "thread-launches.jsonl").open("a") as audit:
-                print(json.dumps({"provider": expected[identity][1], "thread": identity}), file=audit)
+                print(json.dumps({"provider": expected[identity][1], "thread": identity, "argv": params["argv"]}), file=audit)
     print(json.dumps({"version": 0, "id": query["id"], "result": result}))
 
 

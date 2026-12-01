@@ -254,6 +254,16 @@ def claude_rows(identity=None):
     return sorted(entries.values(), key=lambda item: (-item["updated"], item["id"])), warning
 
 
+def folder_identity(path):
+    try:
+        info = os.stat(path)
+    except (ValueError, OSError):
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return f"{info.st_dev}:{info.st_ino}"
+    return None
+
+
 def listing(options, provider):
     query = options.get("query", "")
     offset = options.get("offset", 0)
@@ -272,6 +282,9 @@ def listing(options, provider):
             continue
         if len(result) == PAGE_SIZE:
             return {"threads": result, "next_offset": offset + PAGE_SIZE, "warning": warning}
+        if entry["resumable"]:
+            entry["folder_identity"] = folder_identity(entry["folder"])
+            entry["resumable"] = entry["folder_identity"] is not None
         result.append(entry)
     return {"threads": result, "next_offset": None, "warning": warning}
 
@@ -364,7 +377,9 @@ def resume(options, provider):
     if entry["internal_review"]:
         raise Refusal("INTERNAL")
     folder = entry["folder"]
-    if not entry["resumable"] or options.get("folder") != folder or not Path(folder).is_dir():
+    reviewed = options.get("folder_identity")
+    if (not entry["resumable"] or options.get("folder") != folder or not isinstance(reviewed, str)
+            or folder_identity(folder) != reviewed):
         raise Refusal("FOLDER")
     command = daemon_command(options)
     name = f"{provider}-{identity}"
@@ -381,16 +396,29 @@ def resume(options, provider):
                 if pane.get("ended") is False and pane.get("restored") is False and type(pane.get("pid")) is int and pane["pid"] > 0:
                     if not valid_id(pane.get("id"), PANE_ID):
                         raise Refusal("DAEMON")
-                    live.append((session_id, pane["id"]))
+                    live.append((session_id, pane["id"], pane["pid"]))
         if len(live) > 1:
             raise Refusal("AMBIGUOUS")
         if live:
-            session_id, pane_id = live[0]
+            session_id, pane_id, live_pid = live[0]
+            job = rpc(command, "job.query", {"pane": pane_id})
+            if (job.get("session") != session_id or job.get("pane") != pane_id or job.get("pane_ended") is not False
+                    or job.get("pid") != live_pid):
+                raise Refusal("UNCONFIRMED")
+            cwd = job.get("cwd")
+            if not isinstance(cwd, str) or not os.path.isabs(cwd) or folder_identity(cwd) is None:
+                raise Refusal("PANE_FOLDER")
+            # An agent may work below its project root. Compare the physical directory identities.
+            current = Path(os.path.realpath(cwd))
+            if not any(folder_identity(path) == reviewed for path in (current, *current.parents)):
+                raise Refusal("PANE_FOLDER")
             return {"session_id": session_id, "pane_id": pane_id, "created": False}
         if matches:
             name += "-" + uuid.uuid4().hex[:8]
-        launch = 'cd -- "$1" && exec codex resume "$2"' if provider == "codex" else 'cd -- "$1" && exec claude --resume "$2"'
-        argv = ["bash", "-lic", launch, "ruwac-phone-thread", folder, identity]
+        # Check the directory actually entered by the provider's login shell.
+        check = """cd -P -- "$1" && [[ "$("$4" -c 'import os; info = os.stat("."); print(f"{info.st_dev}:{info.st_ino}")')" == "$3" ]] && """
+        launch = check + ('exec codex resume "$2"' if provider == "codex" else 'exec claude --resume "$2"')
+        argv = ["bash", "-lic", launch, "ruwac-phone-thread", folder, identity, reviewed, sys.executable]
         result = rpc(command, "session.create", {"name": name, "argv": argv}, options["id"])
         if not isinstance(result, dict):
             raise Refusal("UNCONFIRMED")

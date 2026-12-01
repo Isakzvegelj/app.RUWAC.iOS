@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recheck the reviewed project folder before opening or reusing a saved Codex or Claude thread.
 - Add reviewed paste without Enter, preserve the draft if delivery is uncertain, and show when Enter was withheld.
 
 ## v0.2.14i3 - 2026-12-01 - ios
