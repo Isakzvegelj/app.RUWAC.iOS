@@ -47,7 +47,8 @@ struct SavedPaneOutputView: View {
     }
 
     private var inputEnabled: Bool {
-        !attachingImage && credential != nil && job?.acceptsInput == true && failure == nil &&
+        !attachingImage &&
+        credential != nil && job?.acceptsInput == true && failure == nil &&
         snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active
     }
 
