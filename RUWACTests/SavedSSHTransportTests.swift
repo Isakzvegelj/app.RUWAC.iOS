@@ -150,6 +150,7 @@ final class SavedSSHTransportTests: XCTestCase {
                 XCTFail("The input should have stopped")
             } catch let error as TerminalInputError {
                 XCTAssertEqual(error, expected)
+                XCTAssertEqual(error.requiresDraftInspection, pastes > 0)
             }
             let snapshot = try await client.snapshot(of: pane)
             XCTAssertTrue(snapshot.text.contains("Paste receipts \(pastes)\nEnter receipts \(enters)"))
