@@ -21,6 +21,13 @@ for model, suite in [("PaneAudioFocus.swift", "PaneAudioFocusTests"), ("Hosts/Pa
         MODEL_SUITES.append(suite)
 
 
+def stage_source(path, directory):
+    # SwiftPM compares timestamps in its incremental build. Git revisions can supply older mtimes.
+    destination = directory / path.name
+    contents = path.read_bytes()
+    if not destination.exists() or destination.read_bytes() != contents:
+        destination.write_bytes(contents)
+
 
 def pins(path):
     return {entry["identity"]: (entry["location"], entry["state"]["version"], entry["state"]["revision"])
@@ -33,11 +40,11 @@ def prepare(package):
     source.mkdir(parents=True, exist_ok=True)
     tests.mkdir(parents=True, exist_ok=True)
     for path in APP_FILES:
-        shutil.copy2(path, source)
+        stage_source(path, source)
     test_file = ROOT / "RUWACTests/SavedSSHTransportTests.swift"
-    shutil.copy2(test_file, tests)
+    stage_source(test_file, tests)
     for name in MODEL_SUITES:
-        shutil.copy2(ROOT / "RUWACTests" / f"{name}.swift", tests)
+        stage_source(ROOT / "RUWACTests" / f"{name}.swift", tests)
     lock = ROOT / "Package.resolved"
     deps = pins(lock)
     direct = ["swift-nio", "swift-nio-ssh", "swift-crypto"]
