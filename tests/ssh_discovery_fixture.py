@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import io
+import itertools
 import json
 import os
 import re
@@ -26,7 +27,8 @@ REVIEWED_PANE = None
 
 
 USERNAME = "fixture"
-INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
+INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss",
+               "dictation-target"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
@@ -138,6 +140,7 @@ class Terminal:
     def __init__(self):
         self.lock = threading.Lock()
         self.captures = {}
+        self.dictation_commands = itertools.cycle(("agent-é", "agent-é", "agent-e\u0301"))
         self.jobs = {}
         self.entered = {}
         self.pasted = {}
@@ -218,7 +221,11 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             assert method == "job.query"
             return {"version": 0, "id": query["id"],
                     "error": {"code": "METHOD_NOT_FOUND", "message": "legacy fixture"}}, 1
-        return {"version": 0, "id": query["id"], "result": terminal.request(method, params, username, operation)}, 0
+        result = terminal.request(method, params, username, operation)
+        if username == "dictation-target":
+            assert method == "job.query"
+            result["foreground"]["command"] = next(terminal.dictation_commands)
+        return {"version": 0, "id": query["id"], "result": result}, 0
 
     assert set(query) == {"id", "version", "method", "params"}
     assert type(query["version"]) is int and query["version"] == 0

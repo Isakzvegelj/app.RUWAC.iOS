@@ -32,6 +32,12 @@ struct TerminalJob: Decodable, Equatable, Sendable {
         foreground.map { $0.pid > 0 && !$0.command.isEmpty } == true
     }
 
+    func verifyInputTarget(_ current: Self) throws {
+        guard acceptsInput, current.acceptsInput, sameProcess(as: current), foreground == current.foreground else {
+            throw TerminalInputError.targetChanged
+        }
+    }
+
     func sameProcess(as other: Self) -> Bool {
         session == other.session && window == other.window && pane == other.pane &&
         pid == other.pid && started == other.started

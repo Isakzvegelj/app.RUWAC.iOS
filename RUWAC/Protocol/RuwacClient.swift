@@ -166,10 +166,9 @@ struct RuwacClient: Sendable {
         }
     }
 
-    private func verify(_ target: TerminalJob, session: RuwacSession, pane: RuwacPane) async throws {
+    func verify(_ target: TerminalJob, session: RuwacSession, pane: RuwacPane) async throws {
         let current = try await terminalJob(session: session, pane: pane)
-        guard target.acceptsInput, current.acceptsInput, current.sameProcess(as: target),
-              current.foreground == target.foreground else { throw TerminalInputError.targetChanged }
+        try target.verifyInputTarget(current)
     }
 
     private struct PasteReceipt: Decodable {

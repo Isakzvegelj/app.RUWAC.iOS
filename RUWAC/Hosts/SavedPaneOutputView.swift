@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 @Observable
@@ -55,6 +56,8 @@ private struct SavedTerminalPaneView: View {
     let inventory: SavedTerminalInventory
     let selectTerminal: (SavedTerminalDestination, SSHCredential) -> Void
 
+    @Environment(PaneTranscripts.self) private var paneTranscripts
+    @Environment(\.connectionTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
@@ -69,6 +72,11 @@ private struct SavedTerminalPaneView: View {
     @State private var confirming = false
     @State private var pending: PendingInput?
     @State private var revision = 0
+
+    @State private var dictation = PaneDictation()
+    @State private var dictationNotice: String?
+    @State private var transcriptReview: UUID?
+    @State private var transcriptTarget: TerminalJob?
 
     private struct Refresh: Equatable {
         let revision: Int
@@ -87,12 +95,13 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var canPickSession: Bool {
-        credential != nil && pending == nil && !confirming && scenePhase == .active
+        credential != nil && pending == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && scenePhase == .active
+        memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && tabActive && scenePhase == .active &&
+        transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
     }
 
     var body: some View {
@@ -109,6 +118,7 @@ private struct SavedTerminalPaneView: View {
             if showsThreads {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Threads", systemImage: "list.bullet.rectangle") {
+                        suspendDictation()
                         drafting = false
                         showingThreads = true
                     }
@@ -122,13 +132,43 @@ private struct SavedTerminalPaneView: View {
             if let initialCredential { connect(initialCredential) }
             else { reconnect() }
         }
-        .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
-            guard scenePhase == .active, let credential else { return }
+        .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
+            guard tabActive, scenePhase == .active, let credential else { return }
             await observe(using: credential)
         }
         .task(id: pending?.id) {
             guard let pending else { return }
             await deliver(pending)
+        }
+        .task(id: transcriptReview) {
+            guard let transcriptReview else { return }
+            await reviewDictationTarget(transcriptReview)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background || (phase != .active && dictation.phase != .authorizing) {
+                suspendDictation()
+            }
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                suspendDictation()
+                drafting = false
+                showingThreads = false
+                job = nil
+                checkedOutputAvailable = false
+                passwordPrompt = false
+                confirming = false
+                proposed = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
+            dictation.handleInterruption($0)
+        }
+        .onDisappear {
+            suspendDictation()
+            if let transcriptTarget {
+                paneTranscripts.save(dictation.transcript, host: host, job: transcriptTarget)
+            }
         }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
@@ -190,6 +230,82 @@ private struct SavedTerminalPaneView: View {
         return { showSessions() }
     }
 
+
+    @ViewBuilder
+    private var dictationControls: some View {
+        switch dictation.phase {
+        case .idle where dictation.transcript.isEmpty:
+            Button("Dictate on device", systemImage: "mic") {
+                dictationNotice = nil
+                transcriptReview = UUID()
+            }
+            .disabled(!canReviewDictation)
+        case .idle:
+            Button("Add to Draft", systemImage: "text.append") {
+                transcriptReview = UUID()
+            }
+            .disabled(!canReviewDictation)
+            Button("Discard Transcript", role: .destructive) {
+                transcriptReview = nil
+                dictationNotice = nil
+                dictation.discardTranscript()
+            }
+        case .authorizing:
+            ProgressView("Preparing Dictation…")
+            Button("Cancel Dictation") { dictation.cancel() }
+        case .recording:
+            Button("Finish Dictation", systemImage: "stop.circle") { dictation.stop() }
+            Button("Cancel Dictation") { dictation.cancel() }
+        case .finishing:
+            ProgressView("Finishing Dictation…")
+            Button("Cancel Dictation") { dictation.cancel() }
+        }
+        if transcriptReview != nil && dictation.phase == .idle { ProgressView("Checking terminal…") }
+        if !dictation.transcript.isEmpty {
+            Text(verbatim: dictation.transcript)
+                .font(.callout)
+                .accessibilityLabel("Dictation transcript")
+                .accessibilityValue(dictation.transcript)
+                .accessibilityIdentifier("dictation-transcript")
+        }
+        if let issue = dictation.issue {
+            Text(issue).font(.footnote).foregroundStyle(.secondary)
+        }
+        if let dictationNotice { Text(dictationNotice).font(.footnote) }
+    }
+
+    private func suspendDictation() {
+        transcriptReview = nil
+        dictation.suspend()
+    }
+
+    private var canReviewDictation: Bool {
+        transcriptReview == nil && credential != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
+        pending == nil && memory.deliveryNotice == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
+    }
+
+    private func reviewDictationTarget(_ review: UUID) async {
+        defer { if transcriptReview == review { transcriptReview = nil } }
+        guard let target = job, let credential, dictation.phase == .idle, tabActive, scenePhase == .active else { return }
+        let recording = dictation
+        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+        do {
+            try await client.verify(target, session: session, pane: terminal.pane)
+            try Task.checkCancellation()
+            guard transcriptReview == review, tabActive, scenePhase == .active, recording === dictation,
+                  job == target, memory.snapshot?.ended == false else { return }
+            dictationNotice = nil
+            if recording.transcript.isEmpty {
+                await recording.start()
+            } else {
+                memory.draft = try PaneSpeechText.append(recording.transcript, to: memory.draft)
+                recording.discardTranscript()
+            }
+        } catch {
+            if transcriptReview == review && !Task.isCancelled { dictationNotice = error.localizedDescription }
+        }
+    }
+
     private var confirmationTitle: String {
         if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
         if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
@@ -223,7 +339,7 @@ private struct SavedTerminalPaneView: View {
                 }
             }
             if memory.snapshot?.ended == false {
-                if job?.acceptsInput == true || !memory.draft.isEmpty {
+                if job?.acceptsInput == true || !memory.draft.isEmpty || !dictation.transcript.isEmpty || dictation.phase != .idle {
                     TextField("Terminal input", text: $memory.draft, axis: .vertical)
                         .focused($drafting)
                         .lineLimit(1...4)
@@ -232,6 +348,7 @@ private struct SavedTerminalPaneView: View {
                         .autocorrectionDisabled()
                         .disabled(pending != nil)
                         .accessibilityIdentifier("terminal-draft")
+                    dictationControls
                     HStack {
                         Button("Send to terminal") { propose(.text(memory.draft)) }
                             .buttonStyle(.borderedProminent)
@@ -260,12 +377,14 @@ private struct SavedTerminalPaneView: View {
 
     private func showSessions() {
         guard canPickSession else { return }
+        suspendDictation()
         drafting = false
         showingSessions = true
     }
 
     private func reconnect() {
         guard pending == nil else { return }
+        suspendDictation()
         if host.auth == .password {
             passwordPrompt = true
         } else {
@@ -275,6 +394,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func connect(_ credential: SSHCredential) {
+        suspendDictation()
         failure = nil
         job = nil
         checkedOutputAvailable = false
@@ -283,6 +403,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func disconnect(_ error: any Error) {
+        suspendDictation()
         failure = error.localizedDescription
         credential = nil
         job = nil
@@ -298,6 +419,7 @@ private struct SavedTerminalPaneView: View {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
+                suspendDictation()
                 memory.snapshot = first
                 job = nil
                 return
@@ -309,6 +431,13 @@ private struct SavedTerminalPaneView: View {
                     try Task.checkCancellation()
                     if let identity = memory.identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
+                        if let restored = paneTranscripts.restoredTranscript(host: host, previous: transcriptTarget,
+                                                                             current: current, pending: dictation.transcript) {
+                            dictation.cancel()
+                            dictationNotice = nil
+                            dictation = PaneDictation(transcript: restored)
+                        }
+                        transcriptTarget = current
                         memory.identity = current
                         job = current
                     }
@@ -328,6 +457,7 @@ private struct SavedTerminalPaneView: View {
                     memory.snapshot = next
                 }
                 if next.ended {
+                    suspendDictation()
                     job = nil
                     return
                 }

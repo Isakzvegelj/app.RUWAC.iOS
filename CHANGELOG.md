@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dictate on device, review the transcript, and append it to the correct terminal draft after rechecking the live foreground process.
+
 ## v0.2.14i5 - 2026-12-01 - ios
 - Read recent terminal output aloud from the terminal options. Keep concealed ANSI text masked or silent.
 - Switch existing sessions and windows directly from a saved terminal, with cached output and a separate draft for each pane.

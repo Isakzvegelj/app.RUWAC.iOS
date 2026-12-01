@@ -60,6 +60,58 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDictationAppendsOnlyAfterReviewAndStaysWithTheOriginalPane() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-ui",
+                                    dictationTranscript: "reviewed words")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let originalSession = app.staticTexts["a"].firstMatch
+        XCTAssertTrue(originalSession.waitForExistence(timeout: 12))
+        originalSession.tap()
+        try signIn(app, password: fixture.password)
+        let originalID = "pane_" + String(repeating: "2", count: 32)
+        let pane = app.descendants(matching: .any).matching(identifier: originalID).firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        draft.tap()
+        draft.typeText("typed")
+        let dictate = app.buttons["Dictate on device"]
+        XCTAssertTrue(dictate.waitForExistence(timeout: 8))
+        dictate.tap()
+        let transcript = app.descendants(matching: .any).matching(identifier: "dictation-transcript").firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 12))
+        XCTAssertEqual(transcript.value as? String, "reviewed words")
+        XCTAssertEqual(draft.value as? String, "typed")
+        XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
+
+        let sessions = app.buttons["terminal-sessions"]
+        sessions.tap()
+        let otherWindow = app.buttons["session-terminal-pane_" + String(repeating: "3", count: 32)]
+        XCTAssertTrue(otherWindow.waitForExistence(timeout: 18))
+        otherWindow.tap()
+        XCTAssertTrue(app.navigationBars["SSH shell window"].waitForExistence(timeout: 12))
+        XCTAssertFalse(transcript.exists)
+        sessions.tap()
+
+        let original = app.buttons["session-terminal-" + originalID]
+        XCTAssertTrue(original.waitForExistence(timeout: 12))
+        original.tap()
+        XCTAssertTrue(transcript.waitForExistence(timeout: 12))
+        XCTAssertEqual(transcript.value as? String, "reviewed words")
+        let append = app.buttons["Add to Draft"]
+        XCTAssertTrue(append.isEnabled)
+        append.tap()
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "typed reviewed words"), object: draft)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 12), .completed)
+        XCTAssertFalse(transcript.exists)
+    }
+
+    @MainActor
     func testSessionsPickerSwitchesExistingWindowsAndKeepsTheOriginalDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-ui")
@@ -247,7 +299,8 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
-    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String) throws -> XCUIApplication {
+    private func openSavedHost(fixture: Fixture, fingerprint: String, username: String,
+                               dictationTranscript: String? = nil) throws -> XCUIApplication {
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
             "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
@@ -256,6 +309,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])
         let app = XCUIApplication()
         app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
+        app.launchEnvironment["RUWAC_UI_TEST_DICTATION_TRANSCRIPT"] = dictationTranscript
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
         app.launch()
         app.buttons["Import JSON"].tap()
