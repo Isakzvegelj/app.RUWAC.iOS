@@ -165,6 +165,42 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
+    func testPickerReviewAuthenticatesAndKeepsTheExactDaemonAndSession() async throws {
+        let fixture = try Fixture.read()
+        let original = fixture.host()
+        let connection = SavedSSHTransport(host: original, credential: .password(fixture.password))
+        let sessions = try await RuwacClient(transport: connection).sessions()
+        let session = try XCTUnwrap(sessions.first)
+        let review = try await ReviewedThreadPicker(provider: .claude, session: session, connection: connection)
+        var edited = original
+        edited.socket = "/tmp/replacement.sock"
+        XCTAssertEqual(review.route.socket, original.socket)
+        XCTAssertEqual(review.session, session)
+        XCTAssertEqual(review.provider, .claude)
+        XCTAssertThrowsError(try connection.pickerTransport(on: edited))
+        edited = original
+        edited.username = "other"
+        XCTAssertThrowsError(try connection.pickerTransport(on: edited))
+        edited = original
+        edited.socket = ""
+        XCTAssertThrowsError(try connection.pickerTransport(on: edited))
+        do {
+            _ = try await ReviewedThreadPicker(provider: .codex,
+                session: RuwacSession(id: "session_" + String(repeating: "9", count: 32), name: "Gone"),
+                connection: connection)
+            XCTFail("Reviewed a missing session")
+        } catch let error as ThreadPickerError {
+            XCTAssertEqual(error, .sessionChanged)
+        }
+        let wrong = SavedSSHTransport(host: original, credential: .password(fixture.password + "-incorrect"))
+        do {
+            _ = try await ReviewedThreadPicker(provider: .codex, session: session, connection: wrong)
+            XCTFail("An invalid password produced an actionable review")
+        } catch let error as SavedSSHError {
+            XCTAssertEqual(error, .authentication)
+        }
+    }
+
     func testCustomSocketIsShellQuoted() {
         let host = SavedHost(
             name: "Test", hostname: "node.example", username: "test",

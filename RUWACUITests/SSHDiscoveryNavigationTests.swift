@@ -207,7 +207,6 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.activate()
         app.buttons["Review New Window"].tap()
-        app.buttons["Open Thread Picker"].tap()
         try signIn(app, password: fixture.password + "-incorrect")
         let reason = app.staticTexts["The server refused SSH authentication. Check the password or enrolled phone key."]
         XCTAssertTrue(reason.waitForExistence(timeout: 12))

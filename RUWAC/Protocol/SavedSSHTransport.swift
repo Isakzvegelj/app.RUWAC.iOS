@@ -80,6 +80,16 @@ struct SavedSSHTransport: RuwacTransport {
         }
     }
 
+    func pickerTransport(on route: SavedHost) throws -> SavedSSHTransport {
+        var expected = host
+        expected.socket = route.socket
+        guard expected == route, !route.socket.isEmpty,
+              host.socket.isEmpty || host.socket.utf8.elementsEqual(route.socket.utf8) else {
+            throw ThreadPickerError.unknownRoute
+        }
+        return SavedSSHTransport(host: route, credential: credential, allowsThreadPicker: true)
+    }
+
     func resolvedPaneHost() async throws -> SavedHost {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
