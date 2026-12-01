@@ -20,7 +20,7 @@ struct SavedPaneOutputView: View {
     @State private var showingThreads = false
     @State private var didStart = false
     @State private var failure: String?
-    @State private var deliveryNotice: TerminalInputError?
+    @State private var deliveryNotice: String?
     @State private var checkedOutputAvailable = false
     @State private var proposed: ProposedInput?
     @State private var confirming = false
@@ -138,7 +138,7 @@ struct SavedPaneOutputView: View {
                 Text(failure).font(.footnote).foregroundStyle(.secondary)
             }
             if let deliveryNotice {
-                Text(deliveryNotice.localizedDescription).font(.footnote)
+                Text(deliveryNotice).font(.footnote)
                 Button("I checked the terminal") { self.deliveryNotice = nil }
                     .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
             }
@@ -266,6 +266,13 @@ struct SavedPaneOutputView: View {
         self.proposed = nil
     }
 
+    private func requireDraftInspection(_ message: String) {
+        deliveryNotice = message
+        job = nil
+        checkedOutputAvailable = false
+        if credential != nil { refresh() }
+    }
+
     private func deliver(_ action: PendingInput) async {
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
         defer { pending = nil }
@@ -273,11 +280,8 @@ struct SavedPaneOutputView: View {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
             if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(draft.utf8) { draft = "" }
             if credential != nil { refresh() }
-        } catch let error as TerminalInputError where error == .deliveryUncertain || error == .pasteQueuedWithoutEnter {
-            deliveryNotice = error
-            job = nil
-            checkedOutputAvailable = false
-            if credential != nil { refresh() }
+        } catch let error as TerminalInputError where error.requiresDraftInspection {
+            requireDraftInspection(error.localizedDescription)
         } catch {
             disconnect(error)
         }
