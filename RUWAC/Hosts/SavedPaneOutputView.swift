@@ -217,7 +217,7 @@ struct SavedPaneOutputView: View {
                 do {
                     let current = try await client.terminalJob(session: session, pane: terminal.pane)
                     try Task.checkCancellation()
-                    if identity == nil { try dashboardSelection?.verifySelection(current) }
+                    try dashboardSelection?.verifySelection(current)
                     if let identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
                         identity = current
