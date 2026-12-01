@@ -110,7 +110,8 @@ struct SavedPaneOutputView: View {
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
-                let destination = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
+                let process = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
+                let destination = foreground.cwd.map { process + "\n" + $0 } ?? process
                 if let text = proposed?.input.draft {
                     Text(verbatim: destination + "\n\n" + text)
                 } else {

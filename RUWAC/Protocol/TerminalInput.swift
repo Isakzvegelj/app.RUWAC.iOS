@@ -4,6 +4,12 @@ struct TerminalJob: Decodable, Equatable, Sendable {
     struct Foreground: Decodable, Equatable, Sendable {
         let pid: Int
         let command: String
+        var cwd: String?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.pid == rhs.pid && lhs.command.utf8.elementsEqual(rhs.command.utf8)
+                && lhs.cwd.map { Data($0.utf8) } == rhs.cwd.map { Data($0.utf8) }
+        }
     }
 
     let session: String

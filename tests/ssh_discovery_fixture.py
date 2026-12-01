@@ -30,6 +30,7 @@ INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "thre
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
+INTERACTIVE.add("changed-folder")
 LIMIT = 1024 * 1024
 SESSION_ID = "session_" + "1" * 32
 BUILD_WINDOW = "window_" + "1" * 32
@@ -257,6 +258,10 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
                 raise EOFError("simulated lost thread resume reply")
         else:
             reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal, threads)
+            if fixture.username == "changed-folder" and isinstance(reply.get("result"), dict) and "foreground" in reply["result"]:
+                with terminal.lock:
+                    count = terminal.jobs[fixture.username]
+                reply["result"]["foreground"]["cwd"] = "/fixture/Café" if count == 1 else "/fixture/Cafe\u0301"
             output = json.dumps(reply).encode()
         channel.sendall(output + b"\n")
         channel.send_exit_status(status)
