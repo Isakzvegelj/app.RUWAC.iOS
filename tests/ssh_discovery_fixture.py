@@ -21,7 +21,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
 
 
-DASHBOARD_USERS = {"dashboard-live", "dashboard-replaced"}
 USERNAME = "fixture"
 INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
@@ -53,6 +52,10 @@ PANES = [
 ]
 
 
+DASHBOARD_USERS = {"dashboard-live", "dashboard-replaced"}
+INTERACTIVE.update(DASHBOARD_USERS)
+
+
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
         self.password = password
@@ -68,7 +71,7 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
-        accepted = (allowed or username in DASHBOARD_USERS) and hmac.compare_digest(password.encode(), self.password.encode())
+        accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
             self.username = username

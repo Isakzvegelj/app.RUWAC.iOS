@@ -28,26 +28,6 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
-    func testOpeningDashboardRowsChecksTheCurrentForegroundOverPinnedSSH() async throws {
-        let fixture = try Fixture.read()
-        for username in ["dashboard-live", "dashboard-replaced"] {
-            let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),
-                                                                  credential: .password(fixture.password)))
-            let rows = try await client.dashboardJobs()
-            let row = try XCTUnwrap(rows.first { $0.provider == "Codex" })
-            let current = try await client.terminalJob(session: .init(id: row.session, name: row.sessionName),
-                                                      pane: .init(id: row.pane, window: row.window, ended: row.ended))
-            if username == "dashboard-live" {
-                try row.verifySelection(current)
-                XCTAssertTrue(current.acceptsInput)
-            } else {
-                XCTAssertThrowsError(try row.verifySelection(current)) {
-                    XCTAssertEqual($0 as? DashboardError, .selectionChanged)
-                }
-            }
-        }
-    }
-
     func testWindowAndPaneInventoryAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(), credential: .password(fixture.password)))
@@ -233,6 +213,26 @@ final class SavedSSHTransportTests: XCTestCase {
             let session = try XCTUnwrap(sessions.first { $0.id == reuse.sessionID })
             let windows = try await client.inventory(in: session)
             XCTAssertEqual(windows.flatMap(\.panes).first?.id, created.paneID)
+        }
+    }
+
+    func testOpeningDashboardRowsChecksTheCurrentForegroundOverPinnedSSH() async throws {
+        let fixture = try Fixture.read()
+        for username in ["dashboard-live", "dashboard-replaced"] {
+            let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),
+                                                                  credential: .password(fixture.password)))
+            let rows = try await client.dashboardJobs()
+            let row = try XCTUnwrap(rows.first { $0.provider == "Codex" })
+            let current = try await client.terminalJob(session: .init(id: row.session, name: row.sessionName),
+                                                      pane: .init(id: row.pane, window: row.window, ended: row.ended))
+            if username == "dashboard-live" {
+                try row.verifySelection(current)
+                XCTAssertTrue(current.acceptsInput)
+            } else {
+                XCTAssertThrowsError(try row.verifySelection(current)) {
+                    XCTAssertEqual($0 as? DashboardError, .selectionChanged)
+                }
+            }
         }
     }
 

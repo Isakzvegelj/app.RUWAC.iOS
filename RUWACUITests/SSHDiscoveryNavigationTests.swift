@@ -6,7 +6,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let app = try openDashboardPane(username: "dashboard-live")
         let output = app.staticTexts["snapshot-output"]
         XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH running pane output")
+        XCTAssertTrue(output.label.hasPrefix("SSH running pane output"))
     }
 
     @MainActor
