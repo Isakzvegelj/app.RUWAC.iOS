@@ -3,6 +3,13 @@ import XCTest
 @testable import RUWAC
 
 final class SavedSSHTransportTests: XCTestCase {
+    func testOnlyPossiblyDeliveredInputRequiresDraftInspection() {
+        XCTAssertTrue(TerminalInputError.deliveryUncertain.requiresDraftInspection)
+        for error in [TerminalInputError.targetChanged, .processReplaced, .invalidDraft] {
+            XCTAssertFalse(error.requiresDraftInspection)
+        }
+    }
+
     func testDeviceKeyAndReplyValidationAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let key = try XCTUnwrap(Data(base64Encoded: fixture.clientSeed))
@@ -160,9 +167,11 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertTrue(TerminalInput.isBracketed(combining))
         XCTAssertNil(TerminalInput.bracketed("bad\u{1B}[201~"))
         XCTAssertNil(TerminalInput.bracketed(String(repeating: "é", count: 16_385)))
-        for (username, expected) in [
-            ("changed-target", TerminalInputError.targetChanged),
-            ("lost-paste", .deliveryUncertain),
+        for (username, expected, pastes, enters) in [
+            ("changed-target", TerminalInputError.targetChanged, 0, 0),
+            ("changed-after-paste", .pasteQueuedWithoutEnter, 1, 0),
+            ("lost-paste", .deliveryUncertain, 1, 0),
+            ("lost-enter", .deliveryUncertain, 1, 1),
         ] {
             let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: username),
                 credential: .password(fixture.password), allowsTerminalInput: true))
@@ -172,13 +181,17 @@ final class SavedSSHTransportTests: XCTestCase {
                 XCTFail("The input should have stopped")
             } catch let error as TerminalInputError {
                 XCTAssertEqual(error, expected)
+                XCTAssertEqual(error.requiresDraftInspection, pastes > 0)
             }
             let snapshot = try await client.snapshot(of: pane)
-            XCTAssertTrue(snapshot.text.contains("Enter receipts 0"))
+            XCTAssertTrue(snapshot.text.contains("Paste receipts \(pastes)\nEnter receipts \(enters)"))
         }
         let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "interactive"),
             credential: .password(fixture.password), allowsTerminalInput: true))
         let target = try await client.terminalJob(session: session, pane: pane)
+        try await client.submit(.text(text, sendEnter: false), to: target, session: session, pane: pane)
+        let staged = try await client.snapshot(of: pane)
+        XCTAssertTrue(staged.text.contains("Paste receipts 1\nEnter receipts 0"))
         try await client.submit(.key(.shiftLeft), to: target, session: session, pane: pane)
         try await client.submit(.key(.enter), to: target, session: session, pane: pane)
         let snapshot = try await client.snapshot(of: pane)

@@ -19,9 +19,10 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
-from live_ssh_pty import read_pty_request
+from live_ssh_pty import read_pty_request, reviewed_input_request
 
 LIVE_PTY = None
+REVIEWED_PANE = None
 
 
 USERNAME = "fixture"
@@ -70,6 +71,8 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        if username == "live-paste":
+            allowed = REVIEWED_PANE is not None
         if username == "live-pty":
             allowed = LIVE_PTY is not None
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
@@ -99,12 +102,16 @@ class Fixture(paramiko.ServerInterface):
         return accepted
 
 
+INTERACTIVE.update({"changed-after-paste", "lost-enter"})
+
+
 class Terminal:
     def __init__(self):
         self.lock = threading.Lock()
         self.captures = {}
         self.jobs = {}
         self.entered = {}
+        self.pasted = {}
 
     def request(self, method, params, username, operation):
         with self.lock:
@@ -112,9 +119,11 @@ class Terminal:
                 assert operation is None and params == {"pane": RUNNING_PANE}
                 count = self.jobs.get(username, 0) + 1
                 self.jobs[username] = count
+                replaced = (username == "changed-target" and count > 1
+                            or username == "changed-after-paste" and self.pasted.get(username, 0) > 0)
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
-                        "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
+                        "foreground": {"pid": 902 if replaced else 901,
                                        "command": "fixture-shell"}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
@@ -124,6 +133,7 @@ class Terminal:
                 text = params["text"]
                 if match[2] == "paste":
                     assert text.startswith("\x1b[200~") and text.endswith("\x1b[201~")
+                    self.pasted[username] = self.pasted.get(username, 0) + 1
                 else:
                     assert match[2] == "key" and text in {"\x1b[D", "\x1b[C", "\x1b[1;2D"}
                 if username == "lost-paste":
@@ -133,6 +143,8 @@ class Terminal:
             assert set(params) == {"pane", "key"} and params["key"] in {"Enter", "Tab", "Escape", "Up", "Down"}
             if params["key"] == "Enter":
                 self.entered[username] = self.entered.get(username, 0) + 1
+                if username == "lost-enter":
+                    raise EOFError("simulated lost reply after accepting Enter")
             return {"queued": True}
 
     def capture(self, username):
@@ -141,10 +153,14 @@ class Terminal:
             self.captures[username] = count
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
-            return f"SSH running pane output\nLive tick {count}\nEnter receipts {self.entered.get(username, 0)}"
+            return f"SSH running pane output\nLive tick {count}\nPaste receipts {self.pasted.get(username, 0)}\nEnter receipts {self.entered.get(username, 0)}"
 
 
 def discovery_reply(query, username, audit, terminal, threads=None):
+    if username == "live-paste":
+        if LIVE_PTY is None or REVIEWED_PANE is None:
+            raise ValueError("The reviewed input fixture is disabled")
+        return reviewed_input_request(*LIVE_PTY, REVIEWED_PANE, query)
     if username == "live-pty":
         if LIVE_PTY is None:
             raise ValueError("The live PTY lane is disabled")
@@ -260,9 +276,13 @@ def main():
     parser.add_argument("state", type=Path, help="Private empty output directory for the fixture manifest and audit")
     parser.add_argument("--live-pty", nargs=2, type=Path, metavar=("BINARY", "SOCKET"),
                         help="Read session and pane state from the assigned disposable daemon")
+    parser.add_argument("--reviewed-pane", help="Generated PTY A for the fixed acceptance payload")
     args = parser.parse_args()
-    global LIVE_PTY
+    if args.reviewed_pane and (not args.live_pty or not re.fullmatch(r"pane_[0-9a-f]{32}", args.reviewed_pane)):
+        parser.error("--reviewed-pane requires the generated live daemon and pane")
+    global LIVE_PTY, REVIEWED_PANE
     LIVE_PTY = args.live_pty
+    REVIEWED_PANE = args.reviewed_pane
     os.umask(0o077)
     args.state.mkdir(mode=0o700, parents=True, exist_ok=False)
 

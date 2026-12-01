@@ -32,6 +32,8 @@ verification on Apple platforms.
 
 Pass `--live-daemon /path/to/ruwac` to `tests/check_linux_ssh.py` on Linux to also qualify an actual daemon. The runner creates two disposable PTYs in the checkout, then uses the production Swift SSH transport to read both through independently authenticated connections. It verifies the session, window, pane, process ID, start time and visible marker across reconnect. The SSH fixture accepts only inventory, job lookup and bounded capture for the live account.
 
+Add `--live-input` to exercise a reviewed paste and a separately approved Enter through SSH. The two generated PTYs record raw bytes. Only the fixed test draft and one subsequent Enter on PTY A are accepted. The runner checks the exact bracketed paste before accepting Enter, then verifies one carriage return and an empty receipt from PTY B.
+
 ## Parity and ownership
 
 | Workflow | Current SwiftUI behavior | Remaining parity |

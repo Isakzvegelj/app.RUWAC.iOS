@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add reviewed paste without Enter, preserve the draft if delivery is uncertain, and show when Enter was withheld.
+
 ## v0.2.14i3 - 2026-12-01 - ios
 - Require import review when a saved host changes to a byte-distinct RUWAC socket. Clear that host’s SSH pin after approval.
 - Preserve saved Claude and Codex thread metadata across scan boundaries and tolerate a missing Codex title index.
