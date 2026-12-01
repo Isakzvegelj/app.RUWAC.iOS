@@ -119,6 +119,17 @@ struct PaneImageReceipt: Decodable {
     }
 }
 
+enum ImageDraftInspection {
+    case queued, uncertain
+
+    var message: String {
+        switch self {
+        case .queued: "The host queued the PNG. Check whether it appeared in the terminal draft before attaching it again."
+        case .uncertain: PaneImageError.uncertain.localizedDescription
+        }
+    }
+}
+
 enum PaneImageError: LocalizedError, Equatable {
     case invalidImage, imageLimit, unsupported, agentUnavailable, staging, uncertain
 

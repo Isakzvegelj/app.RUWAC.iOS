@@ -14,6 +14,7 @@ struct SavedPaneOutputView: View {
     @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
     @State private var attachingImage = false
+    @State private var imageInspection: ImageDraftInspection?
     @State private var selectedImage: PanePNG?
     @State private var showingAttachment = false
     @State private var draft = ""
@@ -110,7 +111,9 @@ struct SavedPaneOutputView: View {
                 NavigationStack {
                     PaneImageComposer(host: host, session: session, pane: terminal.pane, paneTitle: terminal.title,
                                       job: job, transport: SavedSSHTransport(host: host, credential: credential),
-                                      selected: $selectedImage, attaching: $attachingImage) {
+                                      selected: $selectedImage, attaching: $attachingImage) { reason in
+                        imageInspection = reason
+                        self.job = nil
                         uncertain = true
                         checkedOutputAvailable = false
                         refresh()
@@ -150,8 +153,11 @@ struct SavedPaneOutputView: View {
                 Text(failure).font(.footnote).foregroundStyle(.secondary)
             }
             if uncertain {
-                Text(TerminalInputError.deliveryUncertain.localizedDescription).font(.footnote)
-                Button("I checked the terminal") { uncertain = false }
+                Text(imageInspection?.message ?? TerminalInputError.deliveryUncertain.localizedDescription).font(.footnote)
+                Button("I checked the terminal") {
+                    imageInspection = nil
+                    uncertain = false
+                }
                     .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
             }
             if snapshot?.ended == false {

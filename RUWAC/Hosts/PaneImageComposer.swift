@@ -18,7 +18,7 @@ struct PaneImageComposer: View {
     let transport: SavedSSHTransport
     @Binding var selected: PanePNG?
     @Binding var attaching: Bool
-    let uncertainDelivery: () -> Void
+    let inspectDraft: (ImageDraftInspection) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var photo: PhotosPickerItem?
@@ -196,12 +196,12 @@ struct PaneImageComposer: View {
                     if selected?.id == review.image.id { selected = nil }
                     issue = "Verified PNG in the provider’s draft."
                 } else {
-                    uncertainDelivery()
+                    inspectDraft(.queued)
                     dismiss()
                 }
             }
         } catch PaneImageError.uncertain {
-            uncertainDelivery()
+            inspectDraft(.uncertain)
             dismiss()
         } catch {
             if !Task.isCancelled { issue = error.localizedDescription }

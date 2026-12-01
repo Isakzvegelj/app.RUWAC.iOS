@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
 
 
-IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt"}
+IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued"}
 IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
 IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
@@ -271,7 +271,7 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
                 raise EOFError("simulated lost image receipt after accepting PNG")
             receipt = {key: header[key] for key in ("pane", "sha256", "bytes", "width", "height")}
             receipt.update(path=IMAGE_DIRECTORY + "/" + "a" * 32 + ".png", adapter="codex", queued=True,
-                           draft_attachment_observed=True, consumed=False, submitted=False, file_mode=0o600,
+                           draft_attachment_observed=fixture.username != "image-queued", consumed=False, submitted=False, file_mode=0o600,
                            directory_mode=0o700)
             if fixture.username == "image-bad-receipt":
                 receipt["pane"] = SHELL_PANE

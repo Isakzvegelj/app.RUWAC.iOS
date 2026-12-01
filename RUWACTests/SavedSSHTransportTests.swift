@@ -161,7 +161,7 @@ final class SavedSSHTransportTests: XCTestCase {
         let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
         let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
                              window: "window_" + String(repeating: "1", count: 32), ended: false)
-        for username in ["image-receipt", "image-bad-receipt", "image-lost-receipt"] {
+        for username in ["image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued"] {
             let host = fixture.host(username: username)
             let transport = SavedSSHTransport(host: host, credential: .password(fixture.password))
             let client = RuwacClient(transport: transport)
@@ -186,11 +186,11 @@ final class SavedSSHTransportTests: XCTestCase {
             let review = PaneImageReview(host: host, agent: target, image: image)
             do {
                 let receipt = try await transport.attachReviewedImage(review, session: session, pane: pane)
-                XCTAssertEqual(username, "image-receipt")
-                XCTAssertTrue(receipt.observed)
+                XCTAssertTrue(["image-receipt", "image-queued"].contains(username))
+                XCTAssertEqual(receipt.observed, username == "image-receipt")
                 XCTAssertFalse(receipt.submitted)
             } catch let error as PaneImageError {
-                XCTAssertNotEqual(username, "image-receipt")
+                XCTAssertTrue(["image-bad-receipt", "image-lost-receipt"].contains(username))
                 XCTAssertEqual(error, .uncertain)
             }
             let latest = try await client.snapshot(of: pane, format: .plain)
