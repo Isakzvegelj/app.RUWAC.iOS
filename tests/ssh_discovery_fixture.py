@@ -10,9 +10,6 @@ import json
 import os
 import re
 import secrets
-import shlex
-import struct
-import textwrap
 import socket
 import threading
 import uuid
@@ -21,6 +18,7 @@ from pathlib import Path
 import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from relay_frames import event_frame, relay_request
 from thread_daemon_fixture import ThreadFixture
 
 
@@ -92,7 +90,7 @@ class Fixture(paramiko.ServerInterface):
         thread_fixture = self.thread_fixtures.get(self.username)
         self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
         if self.username == "output-events" and command != COMMAND:
-            self.event_id = relay_request(command)
+            self.event_id = relay_request(command, SOCKET)
             if self.event_id is not None:
                 self.audit("exec", accepted=True, username=self.username)
                 self.command_ready.set()
@@ -240,25 +238,6 @@ def discovery_reply(query, username, audit, terminal, threads=None):
     return reply, 0
 
 
-INTERACTIVE.add("output-events")
-
-
-def relay_request(command):
-    fields = shlex.split(command.decode())
-    if len(fields) != 7 or fields[:4] != ["exec", "python3", "-u", "-c"] or fields[5] != SOCKET:
-        return None
-    source = (Path(__file__).resolve().parents[1] / "RUWAC/Protocol/OutputEvents.swift").read_text()
-    relay = source.split('static let script = #"""\n', 1)[1].split('    """#', 1)[0]
-    if fields[4] != textwrap.dedent(relay).rstrip("\n"):
-        return None
-    return fields[6] if str(uuid.UUID(fields[6])) == fields[6].lower() else None
-
-
-def event_frame(body):
-    payload = json.dumps(body).encode()
-    return struct.pack("!I", len(payload)) + payload
-
-
 def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures):
     transport = paramiko.Transport(client)
     try:
@@ -295,6 +274,9 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
     finally:
         transport.close()
         client.close()
+
+
+INTERACTIVE.add("output-events")
 
 
 def main():

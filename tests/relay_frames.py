@@ -3,14 +3,34 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
 import struct
 import textwrap
 import time
+import uuid
 
 
 def relay_script():
-    source = Path("RUWAC/Protocol/OutputEvents.swift").read_text()
+    source = (Path(__file__).resolve().parents[1] / "RUWAC/Protocol/OutputEvents.swift").read_text()
     return textwrap.dedent(source.split('static let script = #"""\n', 1)[1].split('"""#', 1)[0])
+
+
+def relay_request(command, socket):
+    fields = shlex.split(command.decode())
+    if len(fields) != 7 or fields[:4] != ["exec", "python3", "-u", "-c"] or fields[5] != socket:
+        return None
+    if fields[4] != relay_script().rstrip("\n"):
+        return None
+    try:
+        identifier = uuid.UUID(fields[6])
+    except ValueError:
+        return None
+    return fields[6] if str(identifier) == fields[6].lower() else None
+
+
+def event_frame(body):
+    payload = json.dumps(body).encode()
+    return struct.pack("!I", len(payload)) + payload
 
 
 def read_frame(pipe):
