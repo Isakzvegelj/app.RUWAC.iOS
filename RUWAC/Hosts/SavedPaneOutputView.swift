@@ -4,8 +4,11 @@ struct SavedPaneOutputView: View {
     let host: SavedHost
     let session: RuwacSession
     let terminal: TerminalSelection
+    var initialCredential: SSHCredential? = nil
+    var showsThreads = true
 
     @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
     @State private var identity: TerminalJob?
@@ -14,6 +17,7 @@ struct SavedPaneOutputView: View {
     @State private var colors = true
     @State private var live = true
     @State private var passwordPrompt = false
+    @State private var showingThreads = false
     @State private var didStart = false
     @State private var failure: String?
     @State private var uncertain = false
@@ -71,11 +75,21 @@ struct SavedPaneOutputView: View {
                         .disabled(pending != nil)
                 }
             }
+            if showsThreads {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Threads", systemImage: "list.bullet.rectangle") {
+                        drafting = false
+                        showingThreads = true
+                    }
+                        .disabled(pending != nil || passwordPrompt)
+                }
+            }
         }
         .task {
             guard !didStart else { return }
             didStart = true
-            reconnect()
+            if let initialCredential { connect(initialCredential) }
+            else { reconnect() }
         }
         .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
             guard scenePhase == .active, let credential else { return }
@@ -87,6 +101,9 @@ struct SavedPaneOutputView: View {
         }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
+        }
+        .sheet(isPresented: $showingThreads) {
+            SavedThreadsView(host: host, initialCredential: credential)
         }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
@@ -125,6 +142,7 @@ struct SavedPaneOutputView: View {
                     .onChange(of: live) { _, _ in refresh() }
                 if job?.acceptsInput == true || !draft.isEmpty {
                     TextField("Terminal input", text: $draft, axis: .vertical)
+                        .focused($drafting)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)

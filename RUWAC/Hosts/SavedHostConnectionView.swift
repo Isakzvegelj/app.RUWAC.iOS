@@ -25,6 +25,7 @@ struct SavedHostConnectionView: View {
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
     @State private var failure: String?
+    @State private var showingThreads = false
 
     var body: some View {
         Form {
@@ -62,6 +63,10 @@ struct SavedHostConnectionView: View {
                     }
                 }
             }
+            Section {
+                Button("Saved Threads", systemImage: "list.bullet.rectangle") { showingThreads = true }
+                    .disabled(host.username.isEmpty || host.fingerprint.isEmpty)
+            }
             Section("Connection details") {
                 HostMetadataRows(host: host)
                 if host.auth == .phoneKey {
@@ -79,6 +84,7 @@ struct SavedHostConnectionView: View {
             await run(request)
         }
         .onDisappear { request = nil }
+        .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host) }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .password:
@@ -157,6 +163,7 @@ struct SavedHostConnectionView: View {
 
 struct SSHPasswordSheet: View {
     let login: String
+    var explanation: LocalizedStringKey = "Enter the password for this discovery."
     let connect: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
@@ -167,7 +174,7 @@ struct SSHPasswordSheet: View {
                 Text(verbatim: login)
                 SecureField("SSH password", text: $password)
                     .accessibilityIdentifier("ssh-password")
-                Text("Enter the password for this discovery.")
+                Text(explanation)
                     .foregroundStyle(.secondary)
             }
             .navigationTitle("SSH Sign-In")
