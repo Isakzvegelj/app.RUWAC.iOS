@@ -56,7 +56,7 @@ struct ThreadPickerView: View {
             Text(verbatim: "\(host.login) · \(session.name)\n\(provider.arguments.joined(separator: " "))")
         }
         .sheet(isPresented: $authenticating) {
-            SSHPasswordSheet(login: host.login, connect: start)
+            SSHPasswordSheet(login: host.login) { password in start(.password(password)) }
         }
         .task(id: attempt?.id) {
             guard let attempt else { return }

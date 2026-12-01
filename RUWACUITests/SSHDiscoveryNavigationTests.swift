@@ -2,6 +2,28 @@ import XCTest
 
 final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
+    func testPickerPasswordRefusalLeavesReviewedSessionAvailable() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fixture")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let picker = app.buttons["Open Provider Picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 12))
+        picker.tap()
+        app.buttons["Review New Window"].tap()
+        app.buttons["Open Thread Picker"].tap()
+        try signIn(app, password: fixture.password + "-incorrect")
+        let reason = app.staticTexts["The server refused SSH authentication. Check the password or enrolled phone key."]
+        XCTAssertTrue(reason.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["Review New Window"].isEnabled)
+        XCTAssertFalse(app.buttons["Open Codex Resume"].exists)
+    }
+
+    @MainActor
     func testFirstUseVerifiesThenShowsReadOnlyPaneOutput() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "fixture")
