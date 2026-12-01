@@ -39,16 +39,22 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         running.tap()
         try signIn(app, password: fixture.password)
         let output = app.staticTexts["snapshot-output"]
-        XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH running pane output")
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
         XCTAssertTrue(app.staticTexts["Live snapshot · Read-only"].exists)
+        let autoRefresh = app.switches["Auto-refresh output"]
+        XCTAssertTrue(autoRefresh.waitForExistence(timeout: 8))
+        let beforePause = output.label
+        let autoRefreshControl = autoRefresh.switches.firstMatch
+        if autoRefreshControl.exists { autoRefreshControl.tap() } else { autoRefresh.tap() }
+        XCTAssertTrue(waitForReadOnlyCapture(output, after: beforePause))
         let options = app.buttons["inline-terminal-options"]
         options.tap()
         let disableColors = app.buttons["Turn terminal colors off"]
         XCTAssertTrue(disableColors.waitForExistence(timeout: 8))
         disableColors.tap()
+        let beforeRefresh = output.label
         app.buttons["Refresh"].tap()
-        XCTAssertTrue(waitForLabel(output, containing: "SSH refreshed pane output"))
+        XCTAssertTrue(waitForReadOnlyCapture(output, after: beforeRefresh))
         options.tap()
         XCTAssertTrue(app.buttons["Turn terminal colors on"].waitForExistence(timeout: 8))
     }
@@ -90,6 +96,12 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(output.label.contains("Enter receipts 0"))
         confirmation.tap()
         XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
+    }
+
+    private func waitForReadOnlyCapture(_ element: XCUIElement, after previous: String) -> Bool {
+        let update = NSPredicate(format: "label != %@ AND label CONTAINS %@", previous, "Read-only capture")
+        let changed = XCTNSPredicateExpectation(predicate: update, object: element)
+        return XCTWaiter.wait(for: [changed], timeout: 12) == .completed
     }
 
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {

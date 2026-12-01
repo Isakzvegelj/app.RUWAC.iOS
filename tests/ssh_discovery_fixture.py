@@ -152,7 +152,7 @@ class Terminal:
             count = self.captures.get(username, 0) + 1
             self.captures[username] = count
             if username == "refresh-ui":
-                return "SSH running pane output" if count == 1 else "SSH refreshed pane output"
+                return f"SSH running pane output\nRead-only capture {count}"
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
             return f"SSH running pane output\nLive tick {count}\nPaste receipts {self.pasted.get(username, 0)}\nEnter receipts {self.entered.get(username, 0)}"
