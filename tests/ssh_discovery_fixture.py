@@ -26,6 +26,7 @@ INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "thre
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
+INTERACTIVE.add("changed-folder")
 LIMIT = 1024 * 1024
 SESSION_ID = "session_" + "1" * 32
 BUILD_WINDOW = "window_" + "1" * 32
@@ -94,9 +95,6 @@ class Fixture(paramiko.ServerInterface):
         return accepted
 
 
-INTERACTIVE.add("changed-folder")
-
-
 class Terminal:
     def __init__(self):
         self.lock = threading.Lock()
@@ -110,13 +108,10 @@ class Terminal:
                 assert operation is None and params == {"pane": RUNNING_PANE}
                 count = self.jobs.get(username, 0) + 1
                 self.jobs[username] = count
-                cwd = {}
-                if username == "changed-folder":
-                    cwd["cwd"] = "/fixture/Café" if count == 1 else "/fixture/Cafe\u0301"
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
-                                       "command": "fixture-shell", **cwd}}
+                                       "command": "fixture-shell"}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])
@@ -238,6 +233,10 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
                 raise EOFError("simulated lost thread resume reply")
         else:
             reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal, threads)
+            if fixture.username == "changed-folder" and isinstance(reply.get("result"), dict) and "foreground" in reply["result"]:
+                with terminal.lock:
+                    count = terminal.jobs[fixture.username]
+                reply["result"]["foreground"]["cwd"] = "/fixture/Café" if count == 1 else "/fixture/Cafe\u0301"
             output = json.dumps(reply).encode()
         channel.sendall(output + b"\n")
         channel.send_exit_status(status)

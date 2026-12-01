@@ -216,35 +216,6 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
-    func testReviewedFolderChangeStopsStandaloneEnter() async throws {
-        let fixture = try Fixture.read()
-        let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "changed-folder"),
-            credential: .password(fixture.password), allowsTerminalInput: true))
-        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
-        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
-                             window: "window_" + String(repeating: "1", count: 32), ended: false)
-        let target = try await client.terminalJob(session: session, pane: pane)
-        do {
-            try await client.submit(.key(.enter), to: target, session: session, pane: pane)
-            XCTFail("Enter reached a changed working folder")
-        } catch let error as TerminalInputError {
-            XCTAssertEqual(error, .targetChanged)
-        }
-        let output = try await client.snapshot(of: pane)
-        XCTAssertTrue(output.text.contains("Enter receipts 0"))
-    }
-
-    func testReviewedForegroundDistinguishesLinuxSpellingAndMissingMetadata() throws {
-        typealias Foreground = TerminalJob.Foreground
-        let reviewed = Foreground(pid: 8, command: "Café", cwd: "/tmp/Café")
-        XCTAssertNotEqual(reviewed, Foreground(pid: 8, command: "Cafe\u{301}", cwd: reviewed.cwd))
-        XCTAssertNotEqual(reviewed, Foreground(pid: 8, command: reviewed.command, cwd: "/tmp/Cafe\u{301}"))
-        let legacy = try JSONDecoder().decode(Foreground.self, from: Data(#"{"pid":8,"command":"Café"}"#.utf8))
-        XCTAssertNil(legacy.cwd)
-        XCTAssertNotEqual(legacy, reviewed)
-        XCTAssertEqual(legacy, Foreground(pid: 8, command: reviewed.command))
-    }
-
     func testLostThreadResumeReplyDoesNotResendTheLaunch() async throws {
         let fixture = try Fixture.read()
         let transport = SavedSSHTransport(host: fixture.host(username: "threads-loss"), credential: .password(fixture.password))
@@ -280,5 +251,36 @@ final class SavedSSHTransportTests: XCTestCase {
                 executable: "/fixture/ruwac", socket: "/fixture/socket path"
             )
         }
+    }
+}
+
+extension SavedSSHTransportTests {
+    func testReviewedFolderChangeStopsStandaloneEnter() async throws {
+        let fixture = try Fixture.read()
+        let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(username: "changed-folder"),
+            credential: .password(fixture.password), allowsTerminalInput: true))
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
+        let pane = RuwacPane(id: "pane_" + String(repeating: "2", count: 32),
+                             window: "window_" + String(repeating: "1", count: 32), ended: false)
+        let target = try await client.terminalJob(session: session, pane: pane)
+        do {
+            try await client.submit(.key(.enter), to: target, session: session, pane: pane)
+            XCTFail("Enter reached a changed working folder")
+        } catch let error as TerminalInputError {
+            XCTAssertEqual(error, .targetChanged)
+        }
+        let output = try await client.snapshot(of: pane)
+        XCTAssertTrue(output.text.contains("Enter receipts 0"))
+    }
+
+    func testReviewedForegroundDistinguishesLinuxSpellingAndMissingMetadata() throws {
+        typealias Foreground = TerminalJob.Foreground
+        let reviewed = Foreground(pid: 8, command: "Café", cwd: "/tmp/Café")
+        XCTAssertNotEqual(reviewed, Foreground(pid: 8, command: "Cafe\u{301}", cwd: reviewed.cwd))
+        XCTAssertNotEqual(reviewed, Foreground(pid: 8, command: reviewed.command, cwd: "/tmp/Cafe\u{301}"))
+        let legacy = try JSONDecoder().decode(Foreground.self, from: Data(#"{"pid":8,"command":"Café"}"#.utf8))
+        XCTAssertNil(legacy.cwd)
+        XCTAssertNotEqual(legacy, reviewed)
+        XCTAssertEqual(legacy, Foreground(pid: 8, command: reviewed.command))
     }
 }
