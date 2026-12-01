@@ -51,6 +51,25 @@ final class HostCatalog {
         try persist(hosts + [host])
     }
 
+    func update(_ draft: SavedHost, replacing reviewed: SavedHost) throws {
+        let index = try indexOfReviewedHost(reviewed)
+        var updated = draft
+        updated.id = reviewed.id
+        updated.fingerprint = updated.endpoint == reviewed.endpoint ? reviewed.fingerprint : ""
+        try updated.validate()
+        guard updated != reviewed else { return }
+        var revised = hosts
+        revised[index] = updated
+        try persist(revised)
+    }
+
+    func remove(_ reviewed: SavedHost) throws {
+        let index = try indexOfReviewedHost(reviewed)
+        var revised = hosts
+        revised.remove(at: index)
+        try persist(revised)
+    }
+
     func review(_ incoming: [SavedHost]) throws -> HostImportReview {
         try requireAvailable()
         return HostImportReview(original: hosts, plan: try HostImportPlan(incoming: incoming, existing: hosts))
@@ -77,6 +96,14 @@ final class HostCatalog {
         }
         let merged = try review.plan.applying(to: hosts, approveCorrections: approveCorrections)
         if merged != hosts { try persist(merged) }
+    }
+
+    private func indexOfReviewedHost(_ host: SavedHost) throws -> Int {
+        try requireAvailable()
+        guard let index = hosts.firstIndex(of: host) else {
+            throw HostCatalogError.message("This saved host changed. Open it again to review the current details.")
+        }
+        return index
     }
 
     private func requireAvailable() throws {
