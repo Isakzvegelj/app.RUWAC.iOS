@@ -60,6 +60,12 @@ class SimulatorFixtureTests(unittest.TestCase):
                 self.assertIn("Enter receipts 0", rpc(users[1], "pane.capture", capture)["text"])
                 self.assertIn("Enter receipts 1", rpc(users[0], "pane.capture", capture)["text"])
 
+                # Reconnecting the same lane keeps its counters, including uppercase UUID spelling.
+                self.assertIn("Enter receipts 1", rpc("interactive@" + runs[0].upper(), "pane.capture", capture)["text"])
+                self.assertIn("Enter receipts 0", rpc("changed-target@" + runs[0], "pane.capture", capture)["text"])
+                with self.assertRaises(paramiko.AuthenticationException):
+                    rpc("interactive@invalid", "pane.capture", capture)
+
                 # Both simulator lanes must encounter the scripted disconnect on their own fifth capture.
                 for run in runs:
                     username = "reconnect@" + run

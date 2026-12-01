@@ -9,11 +9,13 @@ struct HostsView: View {
 
     private enum Sheet: Identifiable {
         case add
+        case edit(SavedHost)
         case review(HostImportReview)
 
         var id: String {
             switch self {
             case .add: "add"
+            case .edit(let host): "edit-\(host.id)"
             case .review(let review): review.id.uuidString
             }
         }
@@ -21,10 +23,13 @@ struct HostsView: View {
 
     let catalog: HostCatalog
     @State private var selection: Selection?
+    @State private var openHosts = OpenHostTabs()
     @State private var sheet: Sheet?
     @State private var choosingFile = false
     @State private var readingFile = false
     @State private var importError: String?
+    @State private var removal: SavedHost?
+    @State private var removalError: String?
 
     var body: some View {
         NavigationSplitView {
@@ -45,6 +50,7 @@ struct HostsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .accessibilityIdentifier("saved-host-" + host.id)
                         }
                     }
                     if readingFile { ProgressView("Reading host JSON…") }
@@ -67,24 +73,40 @@ struct HostsView: View {
                 }
             }
         } detail: {
-            let savedHost = selectedSavedHost
-            NavigationStack {
-                switch selection {
-                case .demo(let host):
-                    DemoHostView(host: host)
-                case .saved:
-                    if let savedHost {
-                        SavedHostConnectionView(host: savedHost, catalog: catalog)
-                    } else {
-                        ContentUnavailableView("Host Unavailable", systemImage: "server.rack")
+            ZStack {
+                ForEach(openHosts.ids, id: \.self) { id in
+                    if let host = catalog.hosts.first(where: { $0.id == id }) {
+                        let active = selection == .saved(id)
+                        NavigationStack {
+                            SavedHostConnectionView(host: host, catalog: catalog,
+                                                    editHost: { sheet = .edit(host) },
+                                                    removeHost: { removal = host })
+                        }
+                        .id(HostTabIdentity(host))
+                        .environment(\.connectionTabActive, active)
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                        .zIndex(active ? 1 : 0)
                     }
-                case nil:
+                }
+                if case .demo(let host) = selection {
+                    NavigationStack { DemoHostView(host: host) }.id(host)
+                } else if selectedSavedHost == nil {
                     ContentUnavailableView("Choose a Host", systemImage: "server.rack")
                 }
             }
-            // A corrected bookmark invalidates the session path and any pending reads against it.
-            .id(savedHost)
-            .id(selection)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let host = selectedSavedHost, catalog.hosts.count > 1 || openHosts.ids.count > 1 {
+                    connectionBar(host)
+                }
+            }
+        }
+        .onChange(of: selection, initial: true) { _, selected in
+            if case .saved(let id) = selected { openHosts.open(id) }
+        }
+        .onChange(of: catalog.hosts.map(\.id)) { _, ids in
+            openHosts.retain(ids)
         }
         .navigationSplitViewStyle(.balanced)
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json, .plainText, .data]) { result in
@@ -97,12 +119,29 @@ struct HostsView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .add:
-                AddHostView(save: catalog.add)
+                HostEditorView(save: catalog.add)
+            case .edit(let host):
+                HostEditorView(original: host) { try catalog.update($0, replacing: host) }
             case .review(let review):
                 HostImportReviewView(plan: review.plan) { approved in
                     try catalog.commit(review, approveCorrections: approved)
                 }
             }
+        }
+        .alert("Remove Saved Host?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { host in
+            Button("Remove Host", role: .destructive) { remove(host) }
+            Button("Cancel", role: .cancel) { removal = nil }
+        } message: { host in
+            Text("Remove the saved bookmark for \(host.name) from this device?")
+        }
+        .alert("Couldn’t Remove Host", isPresented: Binding(
+            get: { removalError != nil }, set: { if !$0 { removalError = nil } }
+        )) {
+            Button("OK") { removalError = nil }
+        } message: {
+            Text(removalError ?? "")
         }
         .alert("Couldn’t Import Hosts", isPresented: Binding(
             get: { importError != nil }, set: { if !$0 { importError = nil } }
@@ -113,9 +152,53 @@ struct HostsView: View {
         }
     }
 
+    private func connectionBar(_ active: SavedHost) -> some View {
+        let titles = OpenHostTabs.titles(for: catalog.hosts)
+        return HStack {
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(openHosts.ids, id: \.self) { id in
+                        if let host = catalog.hosts.first(where: { $0.id == id }) {
+                            Button(titles[host.id] ?? host.name) { selection = .saved(id) }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("host-tab-" + id)
+                                .accessibilityAddTraits(id == active.id ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            Menu {
+                ForEach(catalog.hosts) { host in
+                    Button(titles[host.id] ?? host.name) { selection = .saved(host.id) }
+                        .accessibilityIdentifier("open-host-" + host.id)
+                }
+                Divider()
+                Button("Close Current Tab", systemImage: "xmark") {
+                    let next = openHosts.close(active.id)
+                    selection = next.map { .saved($0) }
+                }
+            } label: {
+                Label("Connection Tabs", systemImage: "square.on.square")
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 4)
+        .background(.bar)
+    }
+
     private var selectedSavedHost: SavedHost? {
         guard case .saved(let id) = selection else { return nil }
         return catalog.hosts.first { $0.id == id }
+    }
+
+    private func remove(_ host: SavedHost) {
+        do {
+            try catalog.remove(host)
+            let neighbor = openHosts.close(host.id)
+            if selection == .saved(host.id) { selection = neighbor.map { .saved($0) } }
+        } catch {
+            removalError = error.localizedDescription
+        }
     }
 
     private func chooseFile() {

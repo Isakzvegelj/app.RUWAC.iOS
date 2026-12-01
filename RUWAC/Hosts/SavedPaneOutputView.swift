@@ -7,6 +7,7 @@ struct SavedPaneOutputView: View {
     var initialCredential: SSHCredential? = nil
     var showsThreads = true
 
+    @Environment(\.connectionTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
@@ -20,7 +21,7 @@ struct SavedPaneOutputView: View {
     @State private var showingThreads = false
     @State private var didStart = false
     @State private var failure: String?
-    @State private var uncertain = false
+    @State private var deliveryNotice: String?
     @State private var checkedOutputAvailable = false
     @State private var proposed: ProposedInput?
     @State private var confirming = false
@@ -45,7 +46,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
+        snapshot?.ended == false && deliveryNotice == nil && pending == nil && tabActive && scenePhase == .active
     }
 
     var body: some View {
@@ -91,13 +92,24 @@ struct SavedPaneOutputView: View {
             if let initialCredential { connect(initialCredential) }
             else { reconnect() }
         }
-        .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
-            guard scenePhase == .active, let credential else { return }
+        .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
+            guard tabActive, scenePhase == .active, let credential else { return }
             await observe(using: credential)
         }
         .task(id: pending?.id) {
             guard let pending else { return }
             await deliver(pending)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                drafting = false
+                showingThreads = false
+                job = nil
+                checkedOutputAvailable = false
+                passwordPrompt = false
+                confirming = false
+                proposed = nil
+            }
         }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
@@ -131,9 +143,9 @@ struct SavedPaneOutputView: View {
             if let failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary)
             }
-            if uncertain {
-                Text(TerminalInputError.deliveryUncertain.localizedDescription).font(.footnote)
-                Button("I checked the terminal") { uncertain = false }
+            if let deliveryNotice {
+                Text(deliveryNotice).font(.footnote)
+                Button("I checked the terminal") { self.deliveryNotice = nil }
                     .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
             }
             if snapshot?.ended == false {
@@ -228,7 +240,7 @@ struct SavedPaneOutputView: View {
 
             try Task.checkCancellation()
             snapshot = first
-            checkedOutputAvailable = uncertain
+            checkedOutputAvailable = deliveryNotice != nil
             while live {
                 try await Task.sleep(for: .seconds(2))
                 let next = try await client.snapshot(of: terminal.pane, format: .ansi)
@@ -258,6 +270,13 @@ struct SavedPaneOutputView: View {
         self.proposed = nil
     }
 
+    private func requireDraftInspection(_ message: String) {
+        deliveryNotice = message
+        job = nil
+        checkedOutputAvailable = false
+        if credential != nil { refresh() }
+    }
+
     private func deliver(_ action: PendingInput) async {
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
         defer { pending = nil }
@@ -265,10 +284,8 @@ struct SavedPaneOutputView: View {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
             if case .text(let sent) = action.proposal.input, sent == draft { draft = "" }
             if credential != nil { refresh() }
-        } catch TerminalInputError.deliveryUncertain {
-            uncertain = true
-            checkedOutputAvailable = false
-            if credential != nil { refresh() }
+        } catch let error as TerminalInputError where error.requiresDraftInspection {
+            requireDraftInspection(error.localizedDescription)
         } catch {
             disconnect(error)
         }

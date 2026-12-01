@@ -21,6 +21,9 @@ struct SavedHostConnectionView: View {
 
     let host: SavedHost
     let catalog: HostCatalog
+    @Environment(\.connectionTabActive) private var tabActive
+    let editHost: () -> Void
+    let removeHost: () -> Void
     @State private var request: Request?
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
@@ -68,6 +71,14 @@ struct SavedHostConnectionView: View {
                     Button("Show Phone SSH Key", action: showPublicKey)
                 }
             }
+            Section("Manage saved host") {
+                Button("Edit Host", systemImage: "pencil", action: editHost)
+                    .accessibilityIdentifier("edit-saved-host")
+                Button(role: .destructive, action: removeHost) {
+                    Label("Remove Host", systemImage: "trash")
+                }
+                .accessibilityIdentifier("remove-saved-host")
+            }
         }
         .navigationTitle(host.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -77,6 +88,12 @@ struct SavedHostConnectionView: View {
         .task(id: request?.id) {
             guard let request else { return }
             await run(request)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                request = nil
+                sheet = nil
+            }
         }
         .onDisappear { request = nil }
         .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host) }
