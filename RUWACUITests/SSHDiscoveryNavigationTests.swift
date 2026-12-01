@@ -171,7 +171,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertFalse(app.buttons["Connection Tabs"].exists)
         app.buttons["Discover Sessions"].tap()
         XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "interactive@127.0.0.1")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "interactive@", "127.0.0.1")).firstMatch.exists)
     }
 
     @MainActor
