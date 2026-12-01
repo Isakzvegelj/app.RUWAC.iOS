@@ -16,16 +16,6 @@ final class HostCatalog {
     private(set) var hosts: [SavedHost] = []
     private(set) var loadIssue: String?
 
-    static var applicationFile: URL {
-        #if DEBUG
-        if let token = ProcessInfo.processInfo.environment["RUWAC_UI_TEST_CATALOG"], let uuid = UUID(uuidString: token) {
-            return URL.temporaryDirectory
-                .appending(path: "host-catalog-tests/\(uuid.uuidString)/Hosts.json")
-        }
-        #endif
-        return URL.applicationSupportDirectory.appending(path: "RUWAC/Hosts.json")
-    }
-
     init(file: URL) {
         self.file = file
         reload()
