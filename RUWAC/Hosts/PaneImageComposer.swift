@@ -64,6 +64,7 @@ struct PaneImageComposer: View {
                     }
                     Button("Choose from Files", systemImage: "folder") { browsingFiles = true }
                     PasteButton(supportedContentTypes: [.image], payloadAction: pasteImage)
+                        .accessibilityIdentifier("paste-attachment-image")
                     if let image = selected {
                         Button("Review Attachment") { prepare(image) }
                         Button("Remove Image", role: .destructive) { selected = nil }

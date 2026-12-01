@@ -1,3 +1,5 @@
+import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 final class SSHDiscoveryNavigationTests: XCTestCase {
@@ -89,6 +91,56 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         confirmation.tap()
         XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
     }
+
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testQueuedImageRequiresInspectingTheTerminalBeforeAnotherAttachment() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "image-queued-ui")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let session = app.staticTexts["SSH fixture session"]
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+
+        let attach = app.buttons["Attach Image"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 12))
+        let output = app.staticTexts["snapshot-output"]
+        let previousCount = try XCTUnwrap(Int(output.label))
+        attach.tap()
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
+        UIPasteboard.general.setItems([[UTType.png.identifier: png]],
+                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
+        let paste = app.buttons["paste-attachment-image"]
+        let enabled = NSPredicate(format: "exists == true AND enabled == true")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: paste)], timeout: 12), .completed)
+        paste.tap()
+        let review = app.buttons["Review Attachment"]
+        XCTAssertTrue(review.waitForExistence(timeout: 12))
+        review.tap()
+        let confirm = app.buttons["Attach PNG"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 12))
+        confirm.tap()
+
+        let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The host queued the PNG")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 12))
+        XCTAssertFalse(attach.isEnabled)
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", String(previousCount + 1)), object: output)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 12), .completed)
+        let checked = app.buttons["I checked the terminal"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: checked)], timeout: 12), .completed)
+        checked.tap()
+        XCTAssertTrue(attach.isEnabled)
+        XCTAssertFalse(notice.exists)
+    }
+    #endif
 
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element)
