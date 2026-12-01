@@ -9,8 +9,8 @@ struct SavedPaneOutputView: View {
     var showsThreads = true
 
     @Environment(PaneTranscripts.self) private var paneTranscripts
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.connectionTabActive) private var tabActive
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
     @State private var snapshot: PaneSnapshot?
@@ -52,7 +52,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active
+        snapshot?.ended == false && deliveryNotice == nil && pending == nil && tabActive && scenePhase == .active
             && transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
     }
 
@@ -100,8 +100,8 @@ struct SavedPaneOutputView: View {
             if let initialCredential { connect(initialCredential) }
             else { reconnect() }
         }
-        .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
-            guard scenePhase == .active, let credential else { return }
+        .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
+            guard tabActive, scenePhase == .active, let credential else { return }
             await observe(using: credential)
         }
         .task(id: pending?.id) {
@@ -117,7 +117,16 @@ struct SavedPaneOutputView: View {
             if phase == .background { suspendDictation() }
         }
         .onChange(of: tabActive) { _, active in
-            if !active { suspendDictation() }
+            if !active {
+                suspendDictation()
+                drafting = false
+                showingThreads = false
+                job = nil
+                checkedOutputAvailable = false
+                passwordPrompt = false
+                confirming = false
+                proposed = nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
             dictation.handleInterruption($0)
