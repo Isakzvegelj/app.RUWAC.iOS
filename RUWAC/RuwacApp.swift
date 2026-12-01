@@ -123,6 +123,7 @@ struct SnapshotPresentation: View {
     var canFollow = false
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.connectionTabActive) private var tabActive
     @State private var reader = PaneReadAloud()
     @State private var fullscreen = false
     @State private var following = true
@@ -143,6 +144,9 @@ struct SnapshotPresentation: View {
             SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest)
         }
         .onDisappear { reader.stop() }
+        .onChange(of: tabActive) { _, active in
+            if !active { reader.stop() }
+        }
         .onChange(of: snapshot.pane) { _, _ in reader.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { reader.stop() }
@@ -192,8 +196,10 @@ struct SnapshotPresentation: View {
             Button("Stop reading", systemImage: "stop.fill") { reader.stop() }
         } else {
             let excerpt = output.speechExcerpt
-            Button("Read recent output", systemImage: "speaker.wave.2") { reader.read(excerpt) }
-                .disabled(excerpt.isEmpty)
+            Button("Read recent output", systemImage: "speaker.wave.2") {
+                if tabActive && scenePhase == .active { reader.read(excerpt) }
+            }
+            .disabled(excerpt.isEmpty || !tabActive || scenePhase != .active)
         }
         Button(colors ? "Turn terminal colors off" : "Turn terminal colors on") {
             colors.toggle()
