@@ -3,7 +3,7 @@ import Observation
 
 @MainActor
 @Observable
-final class PaneReadAloud: NSObject, AVSpeechSynthesizerDelegate {
+final class PaneReadAloud: NSObject, AVSpeechSynthesizerDelegate, PaneAudioParticipant {
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     private var current: ObjectIdentifier?
     var isReading: Bool { current != nil }
@@ -17,6 +17,7 @@ final class PaneReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     func read(_ excerpt: String) {
         guard !excerpt.isEmpty else { return }
         stop()
+        PaneAudioFocus.shared.claim(self)
         let utterance = AVSpeechUtterance(string: excerpt)
         current = ObjectIdentifier(utterance)
         synthesizer.speak(utterance)
@@ -25,7 +26,10 @@ final class PaneReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     func stop() {
         current = nil
         synthesizer.stopSpeaking(at: .immediate)
+        PaneAudioFocus.shared.release(self)
     }
+
+    func stopForAudioHandoff() { stop() }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         completed(ObjectIdentifier(utterance))
@@ -37,8 +41,9 @@ final class PaneReadAloud: NSObject, AVSpeechSynthesizerDelegate {
 
     private nonisolated func completed(_ utterance: ObjectIdentifier) {
         Task { @MainActor [weak self] in
-            guard self?.current == utterance else { return }
-            self?.current = nil
+            guard let self, self.current == utterance else { return }
+            self.current = nil
+            PaneAudioFocus.shared.release(self)
         }
     }
 }
