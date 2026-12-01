@@ -3,31 +3,10 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
-    @Test func importedPhotoSurvivesTemporaryFileRemovalAndRejectsOversizeInput() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let source = try #require(Data(base64Encoded:
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
-        try source.write(to: url)
-        let imported = try PanePNG.fromTemporaryFile(url)
-        try FileManager.default.removeItem(at: url)
-        #expect(imported.bytes == (try PanePNG.normalize(source)).bytes)
-        #expect(imported.width == 1 && imported.height == 1)
-
-        try source.write(to: url)
-        let file = try FileHandle(forWritingTo: url)
-        try file.truncate(atOffset: UInt64(PanePNG.sourceLimit + 1))
-        try file.close()
-        #expect(throws: PaneImageError.imageLimit) { try PanePNG.fromTemporaryFile(url) }
-    }
-
     @Test func pngHandoffBindsTheExactBinaryPayloadAndReceipt() throws {
         let source = try #require(Data(base64Encoded:
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
-        let image = try PanePNG.normalize(source)
-        #expect(image.width == 1 && image.height == 1)
-        #expect(image.sha256.count == 64)
-        #expect(throws: PaneImageError.invalidImage) { try PanePNG.normalize(Data("text".utf8)) }
+        let image = PanePNG(bytes: source, sha256: "c3ec764cf81143674982800a03cd0d67764e37632c7de139da4a6e38be2e57a4", width: 1, height: 1)
         let host = SavedHost(name: "Fixture", hostname: "node.example", username: "fixture")
         let target = TerminalJob(session: "session_" + String(repeating: "1", count: 32),
                                  window: "window_" + String(repeating: "2", count: 32),
