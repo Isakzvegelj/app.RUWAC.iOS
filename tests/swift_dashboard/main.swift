@@ -78,7 +78,10 @@ func check() async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         var updated = try await client.dashboardJobs()
         while !updated.contains(where: { $0.pane == opened.id && $0.provider == label }) {
-            guard ContinuousClock.now < deadline else { throw DashboardCheckError.route }
+            guard ContinuousClock.now < deadline else {
+                let names = updated.map { "\($0.windowName) [\($0.processName)]" }.joined(separator: ", ")
+                throw NSError(domain: "Picker inventory: " + names, code: 1)
+            }
             try await Task.sleep(for: .milliseconds(25))
             updated = try await client.dashboardJobs()
         }
