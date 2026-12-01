@@ -57,6 +57,34 @@ PANES = [
 ]
 
 
+PICKER_SESSIONS = {
+    "session_" + "7" * 32: ("agents", "window_" + "7" * 32, "pane_" + "7" * 32),
+    "session_" + "8" * 32: ("d", "window_" + "8" * 32, "pane_" + "8" * 32),
+}
+
+
+def picker_reply(method, params):
+    if method == "session.list" and params == {}:
+        return [{"id": SESSION_ID, "name": "a"}] + [
+            {"id": session, "name": row[0]} for session, row in PICKER_SESSIONS.items()
+        ]
+    if (row := PICKER_SESSIONS.get(params.get("session"))) is not None:
+        name, window, pane = row
+        if method == "window.list":
+            return [{"id": window, "name": f"{name} workspace", "panes": [pane]}]
+        if method == "pane.list":
+            return [{"id": pane, "window": window, "ended": False}]
+    for session, (name, window, pane) in PICKER_SESSIONS.items():
+        if params.get("pane") == pane and method == "pane.capture":
+            return {"pane": pane, "text": f"{name} fixture output", "ended": False,
+                    "buffer": "active", "format": params.get("format", "plain")}
+    if method == "job.query" and params == {"pane": RUNNING_PANE}:
+        return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
+                "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
+                "foreground": {"pid": 901, "command": "fixture-shell"}}
+    return None
+
+
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
         self.password = password
@@ -71,7 +99,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "refresh-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
         if username == "live-paste":
             allowed = REVIEWED_PANE is not None
         if username == "live-pty":
@@ -170,6 +198,11 @@ def discovery_reply(query, username, audit, terminal, threads=None):
         return read_pty_request(*LIVE_PTY, query)
     method, params = query["method"], query["params"]
     operation = query.get("idempotency_key")
+    if username == "picker-ui" and operation is None:
+        result = picker_reply(method, params)
+        if result is not None:
+            audit("request", method=method, session=params.get("session"), pane=params.get("pane"), username=username)
+            return {"version": 0, "id": query["id"], "result": result}, 0
     if threads is not None and method in {"window.list", "pane.list", "pane.capture", "job.query"}:
         result = threads.read(method, params)
         if result is not None:

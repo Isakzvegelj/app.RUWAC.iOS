@@ -122,8 +122,10 @@ struct SnapshotPresentation: View {
     var statusOverride: LocalizedStringKey? = nil
     var canFollow = false
     var canRefreshFullscreen = true
+    var openSessions: (() -> Void)? = nil
 
     @State private var fullscreen = false
+    @State private var openSessionsAfterFullscreen = false
     @State private var following = true
 
     private var status: LocalizedStringKey {
@@ -158,7 +160,11 @@ struct SnapshotPresentation: View {
                 .accessibilityIdentifier("inline-terminal-options")
             }
         }
-        .fullScreenCover(isPresented: $fullscreen) {
+        .fullScreenCover(isPresented: $fullscreen, onDismiss: {
+            guard openSessionsAfterFullscreen else { return }
+            openSessionsAfterFullscreen = false
+            openSessions?()
+        }) {
             NavigationStack {
                 SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output", follows: followsLatest)
                     .navigationTitle(title)
@@ -178,6 +184,12 @@ struct SnapshotPresentation: View {
                                 .accessibilityIdentifier("fullscreen-refresh")
                                 .disabled(!canRefreshFullscreen)
                             Menu {
+                                if openSessions != nil {
+                                    Button("Sessions", systemImage: "rectangle.stack") {
+                                        openSessionsAfterFullscreen = true
+                                        fullscreen = false
+                                    }
+                                }
                                 terminalOptions
                             } label: {
                                 Label("Terminal options", systemImage: "ellipsis.circle")

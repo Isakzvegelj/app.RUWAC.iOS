@@ -60,6 +60,54 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSessionsPickerSwitchesExistingWindowsAndKeepsTheOriginalDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-ui")
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let originalSession = app.staticTexts["a"].firstMatch
+        XCTAssertTrue(originalSession.waitForExistence(timeout: 12))
+        originalSession.tap()
+        try signIn(app, password: fixture.password)
+        let originalID = "pane_" + String(repeating: "2", count: 32)
+        let pane = app.descendants(matching: .any).matching(identifier: originalID).firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        draft.tap()
+        draft.typeText("keep this with a")
+
+        let sessions = app.buttons["terminal-sessions"]
+        sessions.tap()
+        let title = app.navigationBars["RUWAC Sessions"]
+        XCTAssertTrue(title.waitForExistence(timeout: 12))
+        let otherWindow = app.buttons["session-terminal-pane_" + String(repeating: "3", count: 32)]
+        XCTAssertTrue(otherWindow.waitForExistence(timeout: 18))
+        XCTAssertTrue(app.staticTexts["agents"].exists)
+        XCTAssertTrue(app.staticTexts["d"].exists)
+        otherWindow.tap()
+        XCTAssertTrue(app.navigationBars["SSH shell window"].waitForExistence(timeout: 12))
+        XCTAssertFalse(draft.exists)
+        sessions.tap()
+
+        let otherSession = app.buttons["session-terminal-pane_" + String(repeating: "8", count: 32)]
+        XCTAssertTrue(otherSession.waitForExistence(timeout: 12))
+        otherSession.tap()
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "d fixture output"))
+        sessions.tap()
+        let original = app.buttons["session-terminal-" + originalID]
+        XCTAssertTrue(original.waitForExistence(timeout: 12))
+        original.tap()
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "keep this with a")
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
     func testConfirmedInputLiveOutputAndReconnectPreserveTheDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "reconnect")

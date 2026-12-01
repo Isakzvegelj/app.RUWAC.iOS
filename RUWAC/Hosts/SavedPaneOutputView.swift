@@ -1,26 +1,69 @@
 import SwiftUI
 
+@Observable
+private final class SavedPaneMemory {
+    var snapshot: PaneSnapshot?
+    var identity: TerminalJob?
+    var draft = ""
+    var colors = true
+    var live = true
+    var deliveryNotice: String?
+}
+
 struct SavedPaneOutputView: View {
+    let host: SavedHost
+    let showsThreads: Bool
+    @State private var active: SavedTerminalDestination
+    @State private var credential: SSHCredential?
+    @State private var memories: [SavedTerminalDestination.ID: SavedPaneMemory]
+    @State private var inventory = SavedTerminalInventory()
+
+    init(host: SavedHost, session: RuwacSession, terminal: TerminalSelection,
+         initialCredential: SSHCredential? = nil, showsThreads: Bool = true) {
+        self.host = host
+        self.showsThreads = showsThreads
+        let initial = SavedTerminalDestination(session: session, terminal: terminal)
+        _active = State(initialValue: initial)
+        _credential = State(initialValue: initialCredential)
+        _memories = State(initialValue: [initial.id: SavedPaneMemory()])
+    }
+
+    var body: some View {
+        if let memory = memories[active.id] {
+            SavedTerminalPaneView(host: host, session: active.session, terminal: active.terminal,
+                                  initialCredential: credential, showsThreads: showsThreads,
+                                  memory: memory, inventory: inventory, selectTerminal: select)
+                .id(active.id)
+        }
+    }
+
+    private func select(_ destination: SavedTerminalDestination, using credential: SSHCredential) {
+        guard destination.id != active.id else { return }
+        if memories[destination.id] == nil { memories[destination.id] = SavedPaneMemory() }
+        self.credential = credential
+        active = destination
+    }
+}
+
+private struct SavedTerminalPaneView: View {
     let host: SavedHost
     let session: RuwacSession
     let terminal: TerminalSelection
-    var initialCredential: SSHCredential? = nil
-    var showsThreads = true
+    let initialCredential: SSHCredential?
+    let showsThreads: Bool
+    @Bindable var memory: SavedPaneMemory
+    let inventory: SavedTerminalInventory
+    let selectTerminal: (SavedTerminalDestination, SSHCredential) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
-    @State private var snapshot: PaneSnapshot?
-    @State private var identity: TerminalJob?
     @State private var job: TerminalJob?
-    @State private var draft = ""
-    @State private var colors = true
-    @State private var live = true
     @State private var passwordPrompt = false
     @State private var showingThreads = false
+    @State private var showingSessions = false
     @State private var didStart = false
     @State private var failure: String?
-    @State private var deliveryNotice: String?
     @State private var checkedOutputAvailable = false
     @State private var proposed: ProposedInput?
     @State private var confirming = false
@@ -43,34 +86,21 @@ struct SavedPaneOutputView: View {
         let credential: SSHCredential
     }
 
+    private var canPickSession: Bool {
+        credential != nil && pending == nil && !confirming && scenePhase == .active
+    }
+
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active
+        memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && scenePhase == .active
     }
 
     var body: some View {
-        Group {
-            if let snapshot {
-                SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $colors,
-                                     refresh: refresh, statusOverride: outputStatus, canFollow: true,
-                                     canRefreshFullscreen: credential != nil)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { controls }
-            } else if credential != nil {
-                ProgressView("Loading Pane Output…")
-            } else {
-                ContentUnavailableView {
-                    Label("Pane Output", systemImage: "terminal")
-                } description: {
-                    if let failure { Text(failure) }
-                } actions: {
-                    Button(failure == nil ? "Load Pane Output" : "Reconnect", action: reconnect)
-                }
-            }
-        }
+        paneContent
         .navigationTitle(terminal.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if snapshot != nil {
+            if memory.snapshot != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Reconnect", systemImage: "link", action: reconnect)
                         .disabled(pending != nil)
@@ -103,6 +133,7 @@ struct SavedPaneOutputView: View {
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
         }
+        .sheet(isPresented: $showingSessions) { sessionsPicker }
         .sheet(isPresented: $showingThreads) {
             SavedThreadsView(host: host, initialCredential: credential)
         }
@@ -122,6 +153,43 @@ struct SavedPaneOutputView: View {
         }
     }
 
+    private var paneContent: some View {
+        Group {
+            if let snapshot = memory.snapshot {
+                SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
+                                     refresh: refresh, statusOverride: outputStatus, canFollow: true,
+                                     canRefreshFullscreen: credential != nil,
+                                     openSessions: openSessionsAction)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { controls }
+            } else if credential != nil {
+                ProgressView("Loading Pane Output…")
+            } else {
+                ContentUnavailableView {
+                    Label("Pane Output", systemImage: "terminal")
+                } description: {
+                    if let failure { Text(failure) }
+                } actions: {
+                    Button(failure == nil ? "Load Pane Output" : "Reconnect", action: reconnect)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var sessionsPicker: some View {
+        if let credential {
+            SavedTerminalSessionsView(host: host, credential: credential,
+                                      current: .init(session: session, terminal: terminal),
+                                      inventory: inventory) { destination in
+                showingSessions = false
+                selectTerminal(destination, credential)
+            }
+        }
+    }
+    private var openSessionsAction: (() -> Void)? {
+        guard canPickSession else { return nil }
+        return { showSessions() }
+    }
+
     private var confirmationTitle: String {
         if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
         if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
@@ -130,7 +198,7 @@ struct SavedPaneOutputView: View {
 
     private var outputStatus: LocalizedStringKey {
         if credential == nil { return "Disconnected · Last output" }
-        if job?.acceptsInput == true { return live ? "Live output · Connected" : "Auto-refresh paused · Connected" }
+        if job?.acceptsInput == true { return memory.live ? "Live output · Connected" : "Auto-refresh paused · Connected" }
         return "Live snapshot · Read-only"
     }
 
@@ -139,17 +207,24 @@ struct SavedPaneOutputView: View {
             if let failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary)
             }
-            if let deliveryNotice {
+            if let deliveryNotice = memory.deliveryNotice {
                 Text(deliveryNotice).font(.footnote)
-                Button("I checked the terminal") { self.deliveryNotice = nil }
+                Button("I checked the terminal") { memory.deliveryNotice = nil }
                     .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
             }
-            if snapshot?.ended == false {
-                Toggle("Auto-refresh output", isOn: $live)
-                    .font(.footnote)
-                    .onChange(of: live) { _, _ in refresh() }
-                if job?.acceptsInput == true || !draft.isEmpty {
-                    TextField("Terminal input", text: $draft, axis: .vertical)
+            HStack {
+                Button("Sessions", systemImage: "rectangle.stack", action: showSessions)
+                    .disabled(!canPickSession)
+                    .accessibilityIdentifier("terminal-sessions")
+                if memory.snapshot?.ended == false {
+                    Toggle("Auto-refresh output", isOn: $memory.live)
+                        .font(.footnote)
+                        .onChange(of: memory.live) { _, _ in refresh() }
+                }
+            }
+            if memory.snapshot?.ended == false {
+                if job?.acceptsInput == true || !memory.draft.isEmpty {
+                    TextField("Terminal input", text: $memory.draft, axis: .vertical)
                         .focused($drafting)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
@@ -158,15 +233,15 @@ struct SavedPaneOutputView: View {
                         .disabled(pending != nil)
                         .accessibilityIdentifier("terminal-draft")
                     HStack {
-                        Button("Send to terminal") { propose(.text(draft)) }
+                        Button("Send to terminal") { propose(.text(memory.draft)) }
                             .buttonStyle(.borderedProminent)
-                            .disabled(!inputEnabled || TerminalInput.bracketed(draft) == nil)
+                            .disabled(!inputEnabled || TerminalInput.bracketed(memory.draft) == nil)
                         Button("Enter") { propose(.key(.enter)) }
                             .buttonStyle(.bordered)
                             .disabled(!inputEnabled)
                         Menu("Keys") {
-                            Button("Paste without Enter") { propose(.text(draft, sendEnter: false)) }
-                                .disabled(TerminalInput.bracketed(draft) == nil)
+                            Button("Paste without Enter") { propose(.text(memory.draft, sendEnter: false)) }
+                                .disabled(TerminalInput.bracketed(memory.draft) == nil)
                             ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in
                                 Button(key.rawValue) { propose(.key(key)) }
                             }
@@ -181,6 +256,12 @@ struct SavedPaneOutputView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial)
+    }
+
+    private func showSessions() {
+        guard canPickSession else { return }
+        drafting = false
+        showingSessions = true
     }
 
     private func reconnect() {
@@ -217,7 +298,7 @@ struct SavedPaneOutputView: View {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
-                snapshot = first
+                memory.snapshot = first
                 job = nil
                 return
             }
@@ -226,9 +307,9 @@ struct SavedPaneOutputView: View {
                 do {
                     let current = try await client.terminalJob(session: session, pane: terminal.pane)
                     try Task.checkCancellation()
-                    if let identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
+                    if let identity = memory.identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
-                        identity = current
+                        memory.identity = current
                         job = current
                     }
                 } catch let error as RPCError where error.code == "METHOD_NOT_FOUND" {
@@ -237,14 +318,14 @@ struct SavedPaneOutputView: View {
             }
 
             try Task.checkCancellation()
-            snapshot = first
-            checkedOutputAvailable = deliveryNotice != nil
-            while live {
+            memory.snapshot = first
+            checkedOutputAvailable = memory.deliveryNotice != nil
+            while memory.live {
                 try await Task.sleep(for: .seconds(2))
                 let next = try await client.snapshot(of: terminal.pane, format: .ansi)
                 try Task.checkCancellation()
-                if next.text != snapshot?.text || next.ended != snapshot?.ended || next.format != snapshot?.format {
-                    snapshot = next
+                if next.text != memory.snapshot?.text || next.ended != memory.snapshot?.ended || next.format != memory.snapshot?.format {
+                    memory.snapshot = next
                 }
                 if next.ended {
                     job = nil
@@ -269,7 +350,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func requireDraftInspection(_ message: String) {
-        deliveryNotice = message
+        memory.deliveryNotice = message
         job = nil
         checkedOutputAvailable = false
         if credential != nil { refresh() }
@@ -280,7 +361,7 @@ struct SavedPaneOutputView: View {
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
-            if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(draft.utf8) { draft = "" }
+            if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(memory.draft.utf8) { memory.draft = "" }
             if credential != nil { refresh() }
         } catch let error as TerminalInputError where error.requiresDraftInspection {
             requireDraftInspection(error.localizedDescription)
