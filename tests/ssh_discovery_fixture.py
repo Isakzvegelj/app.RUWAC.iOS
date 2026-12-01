@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import io
+import itertools
 import json
 import os
 import re
@@ -97,6 +98,7 @@ class Fixture(paramiko.ServerInterface):
 
 class Terminal:
     def __init__(self):
+        self.dictation_commands = itertools.cycle(("agent-é", "agent-é", "agent-e\u0301"))
         self.lock = threading.Lock()
         self.captures = {}
         self.jobs = {}
@@ -108,13 +110,10 @@ class Terminal:
                 assert operation is None and params == {"pane": RUNNING_PANE}
                 count = self.jobs.get(username, 0) + 1
                 self.jobs[username] = count
-                command = "fixture-shell"
-                if username == "dictation-target":
-                    command = "agent-e\u0301" if count % 3 == 0 else "agent-é"
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if username == "changed-target" and count > 1 else 901,
-                                       "command": command}}
+                                       "command": "fixture-shell"}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])
@@ -161,7 +160,11 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             assert method == "job.query"
             return {"version": 0, "id": query["id"],
                     "error": {"code": "METHOD_NOT_FOUND", "message": "legacy fixture"}}, 1
-        return {"version": 0, "id": query["id"], "result": terminal.request(method, params, username, operation)}, 0
+        result = terminal.request(method, params, username, operation)
+        if username == "dictation-target":
+            assert method == "job.query"
+            result["foreground"]["command"] = next(terminal.dictation_commands)
+        return {"version": 0, "id": query["id"], "result": result}, 0
 
     assert set(query) == {"id", "version", "method", "params"}
     assert type(query["version"]) is int and query["version"] == 0
