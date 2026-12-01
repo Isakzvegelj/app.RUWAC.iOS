@@ -38,4 +38,4 @@ jobs:
         run: |
           "$RUNNER_TEMP/ssh-venv/bin/python" tests/check_linux_ssh.py \
             --build-dir "$RUNNER_TEMP/swift-ssh" \
-            --live-daemon "$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
+            --live-input --live-daemon "$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
