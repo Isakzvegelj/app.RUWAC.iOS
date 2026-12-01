@@ -1,6 +1,8 @@
 """Verify image-receive and exact PTY delivery using an isolated generated agent."""
 
+import argparse
 import base64
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -28,7 +30,40 @@ def large_rgb_png():
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", compressed) + chunk(b"IEND", b"")
 
 
-def check(binary, root, provider, png, dimension):
+@contextmanager
+def observe_draft(socket, env, request, pane):
+    from relay_frames import read_frame, relay_script
+
+    identifier = str(uuid.uuid4())
+    observer = subprocess.Popen([sys.executable, "-u", "-c", relay_script(), socket, identifier],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    try:
+        ack = read_frame(observer.stdout)
+        assert ack["version"] == 0 and ack["id"] == identifier and ack["result"]["subscribed"]
+        revision = ack["result"]["revision"]
+        yield
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            event = read_frame(observer.stdout)
+            assert event["version"] == 0 and event["event"] == "state.changed" and event["revision"] > revision
+            revision = event["revision"]
+            output = request("pane.capture", {"pane": pane, "lines": 200, "buffer": "active"})
+            if "[Image #1]" in output["text"]:
+                break
+        else:
+            raise AssertionError("Live output did not show the reviewed attachment")
+    finally:
+        observer.stdin.close()
+        try:
+            observer.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            observer.kill()
+            observer.wait(timeout=3)
+        observer.stdout.close()
+    assert observer.returncode == 0
+
+
+def check(binary, root, provider, png, dimension, live_events):
     agent = root / provider
     subprocess.run(["cc", "-std=c11", "-O2", str(Path(__file__).with_name("image_receiver_fixture.c")),
                     "-o", str(agent)], check=True)
@@ -74,8 +109,9 @@ def check(binary, root, provider, png, dimension):
         for change in ({"foreground_pid": 1}, {"sha256": "0" * 64}):
             assert upload({**header, **change}).returncode != 0
             assert not captured.read_bytes() and not list(directory.iterdir())
-        response = upload(header)
-        response.check_returncode()
+        with observe_draft(socket, env, request, pane) if live_events else nullcontext():
+            response = upload(header)
+            response.check_returncode()
         reply = json.loads(response.stdout)
         assert reply["version"] == 0 and reply["id"] == header["id"]
         result = reply["result"]
@@ -100,11 +136,15 @@ def check(binary, root, provider, png, dimension):
 
 
 if __name__ == "__main__":
-    binary = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--live-events", action="store_true", help="Verify revision-triggered capture when the event relay is included")
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
     tiny_png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg==")
     large_png = large_rgb_png()
     assert hashlib.sha256(large_png).hexdigest() == "21910425d405d19c7b0beca186237d73a813c68b3b384eff9358fd6bd474a772"
     for provider in ("codex", "claude"):
         for png, dimension in [(tiny_png, 1), (large_png, 1024)]:
             with tempfile.TemporaryDirectory(dir=".", prefix="image-") as directory:
-                check(binary, Path(directory).resolve(), provider, png, dimension)
+                check(binary, Path(directory).resolve(), provider, png, dimension, args.live_events)
