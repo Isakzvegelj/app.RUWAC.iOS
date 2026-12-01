@@ -32,6 +32,17 @@ struct OpenHostTabsTests {
         #expect(tabs.ids.isEmpty)
     }
 
+    @Test func catalogChangesFromAnotherWindowKeepTheNearestSurvivingTab() {
+        var tabs = OpenHostTabs()
+        for id in ["one", "two", "three", "four"] { tabs.open(id) }
+        #expect(tabs.retain(["one", "four", "unopened"], selecting: "two") == "four")
+        #expect(tabs.ids == ["one", "four"])
+        #expect(tabs.retain(["one", "unopened"], selecting: "four") == "one")
+        #expect(tabs.retain(["one", "unopened"], selecting: "one") == "one")
+        #expect(tabs.retain(["unopened"], selecting: "one") == nil)
+        #expect(tabs.ids.isEmpty)
+    }
+
     @Test func renamingOrRegroupingAHostKeepsItsOpenWorkspace() {
         let host = SavedHost(name: "Work", hostname: "node", username: "user")
         var edited = host

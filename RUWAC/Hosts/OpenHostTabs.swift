@@ -51,8 +51,15 @@ struct OpenHostTabs {
         return ids.isEmpty ? nil : ids[min(index, ids.count - 1)]
     }
 
-    mutating func retain(_ available: [String]) {
+    @discardableResult
+    mutating func retain(_ available: [String], selecting selected: String? = nil) -> String? {
         let saved = Set(available)
+        let next = selected.flatMap { id -> String? in
+            if saved.contains(id) { return id }
+            guard let index = ids.firstIndex(of: id) else { return nil }
+            return ids[index...].first(where: saved.contains) ?? ids[..<index].last(where: saved.contains)
+        }
         ids.removeAll { !saved.contains($0) }
+        return next
     }
 }

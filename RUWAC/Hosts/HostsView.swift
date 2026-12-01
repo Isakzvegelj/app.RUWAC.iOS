@@ -106,7 +106,11 @@ struct HostsView: View {
             if case .saved(let id) = selected { openHosts.open(id) }
         }
         .onChange(of: catalog.hosts.map(\.id)) { _, ids in
-            openHosts.retain(ids)
+            if case .saved(let id) = selection {
+                selection = openHosts.retain(ids, selecting: id).map { .saved($0) }
+            } else {
+                openHosts.retain(ids)
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json, .plainText, .data]) { result in
