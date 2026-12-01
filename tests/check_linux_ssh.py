@@ -1,5 +1,6 @@
 """Build and run the app's protocol, terminal-output and SSH transport suites on Linux with Swift 6 and Paramiko."""
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,23 @@ def stage_source(path, directory):
     contents = path.read_bytes()
     if not destination.exists() or destination.read_bytes() != contents:
         destination.write_bytes(contents)
+
+
+def verify_model_cases(sources, output):
+    expected = Counter()
+    for path in sources:
+        source = path.read_text()
+        names = re.findall(r"^\s*@Test\s+(?:@MainActor\s+)?func\s+(\w+)\(", source, re.M)
+        declarations = re.findall(r"^\s*@Test\b", source, re.M)
+        if not names or len(names) != len(declarations):
+            raise RuntimeError(f"Unrecognized Swift Testing declaration in {path.name}")
+        if f"Suite {path.stem} passed" not in output:
+            raise RuntimeError(f"Missing Swift Testing suite pass: {path.stem}")
+        expected.update(names)
+    passed = Counter(re.findall(r"^✔ Test (\w+)\(\) passed after ", output, re.M))
+    if passed != expected:
+        raise RuntimeError(f"Swift model case receipt mismatch: missing {dict(expected - passed)}, "
+                           f"unexpected {dict(passed - expected)}")
 
 
 def pins(path):
@@ -107,9 +125,7 @@ def verify(build_root):
             passed = set(re.findall(r"Test Case 'SavedSSHTransportTests\.(test\w+)' passed", result.stdout))
             if not cases or passed != cases:
                 raise RuntimeError(f"Missing SSH transport passes: {sorted(cases - passed)}")
-            for name in MODEL_SUITES:
-                if f"Suite {name} passed" not in result.stdout:
-                    raise RuntimeError(f"Missing Swift Testing suite pass: {name}")
+            verify_model_cases([ROOT / "RUWACTests" / f"{name}.swift" for name in MODEL_SUITES], result.stdout)
             audit = [json.loads(line) for line in (state / "audit.jsonl").read_text().splitlines()]
             probes = {"pin-probe", "pin-password", "pin-device-key"}
             if any(row.get("username") in probes for row in audit):
