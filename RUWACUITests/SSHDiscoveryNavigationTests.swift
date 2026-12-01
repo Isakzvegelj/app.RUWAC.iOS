@@ -18,6 +18,22 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDashboardReconnectRetainsTheDraftWhenTheAgentChanged() throws {
+        let fixture = try Fixture.read()
+        let app = try openDashboardPane(username: "dashboard-reconnect")
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        draft.tap()
+        draft.typeText("review first")
+        app.buttons["Reconnect"].tap()
+        try signIn(app, password: fixture.password)
+        let changed = app.staticTexts["This dashboard row changed. Return to Agents and Panes and refresh before opening it."]
+        XCTAssertTrue(changed.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "review first")
+        XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
+    }
+
+    @MainActor
     private func openDashboardPane(username: String) throws -> XCUIApplication {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: username)
