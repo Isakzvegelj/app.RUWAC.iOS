@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,7 +30,7 @@ class ThreadMetadataBoundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=".") as scratch, patch.dict(helper.os.environ, CODEX_HOME=scratch):
             home = Path(scratch)
             (home / "session_index.jsonl").touch()
-            with sqlite3.connect(home / "state_5.sqlite") as db:
+            with closing(sqlite3.connect(home / "state_5.sqlite")) as db, db:
                 db.execute("CREATE TABLE threads(id, title, cwd, updated_at, archived, source)")
                 db.execute("INSERT INTO threads VALUES(?,?,?,?,?,?)",
                            (identity, "SQLite title", str(home.resolve()), 1, 0, "cli"))
