@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import uuid
@@ -41,7 +42,7 @@ class ThreadFixture:
     def seed(self):
         codex = self.home / ".codex"
         codex.mkdir()
-        with sqlite3.connect(codex / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(codex / "state_5.sqlite")) as db, db:
             db.execute("CREATE TABLE threads(id TEXT, title TEXT, cwd TEXT, updated_at INTEGER, archived INTEGER, source TEXT)")
             sample = [
                 (CODEX_ID, "Original Codex label", str(self.project), 1_800_000_000, 1, '"cli"'),
