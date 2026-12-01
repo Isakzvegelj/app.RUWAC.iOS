@@ -38,6 +38,8 @@ MOVED_PANE = "pane_" + "4" * 32
 ORPHAN_PANE = "pane_" + "5" * 32
 REMOVED_PANE = "pane_" + "6" * 32
 
+INTERACTIVE.add("output-events")
+
 SESSIONS = [{"id": SESSION_ID, "name": "SSH fixture session", "size_policy": "legacy_minimum"}]
 WINDOWS = [
     {"id": BUILD_WINDOW, "name": "SSH build window", "panes": [ENDED_PANE, RUNNING_PANE, REMOVED_PANE, MOVED_PANE]},
@@ -274,9 +276,6 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
     finally:
         transport.close()
         client.close()
-
-
-INTERACTIVE.add("output-events")
 
 
 def main():
