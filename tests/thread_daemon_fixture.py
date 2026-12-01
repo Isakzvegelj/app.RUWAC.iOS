@@ -127,6 +127,10 @@ def run_daemon():
             result = [{"id": entry["session"], "name": entry["name"]} for entry in state]
         elif method == "pane.list":
             result = [pane_row(item) for item in state if item["session"] == params["session"]]
+        elif method == "job.query":
+            entry, = [item for item in state if item["pane"] == params["pane"]]
+            result = dict(session=entry["session"], pane=entry["pane"], pid=920,
+                          pane_ended=entry["ended"], cwd=entry["cwd"])
         else:
             assert method == "session.create"
             assert set(params) == {"name", "argv"}
@@ -143,7 +147,7 @@ def run_daemon():
             assert params["name"].startswith(f"{expected[identity][1]}-{identity}")
             assert not any(item["name"] == params["name"] for item in state)
             entry = {key: key + "_" + uuid.uuid4().hex for key in ("session", "window", "pane")}
-            state.append(dict(entry, ended=False, name=params["name"]))
+            state.append(dict(entry, ended=False, name=params["name"], cwd=folder))
             stream.seek(0)
             json.dump(state, stream)
             stream.truncate()

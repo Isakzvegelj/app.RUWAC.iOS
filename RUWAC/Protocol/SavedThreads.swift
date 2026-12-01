@@ -144,6 +144,7 @@ struct ThreadRefusal: LocalizedError, Decodable {
         case "CODEX_INDEX": "No supported Codex thread index was found for this SSH account."
         case "UNAVAILABLE": "This thread is no longer available. Search again."
         case "INTERNAL": "Internal safety reviews cannot be resumed."
+        case "PANE_FOLDER": "The existing terminal’s working folder could not be matched to the reviewed project. Inspect the terminal in Sessions."
         case "FOLDER": "The saved folder changed or is unavailable on the host. Search again before resuming."
         case "AMBIGUOUS": "Multiple matching threads or terminals were found. Choose the correct terminal from Sessions."
         case "BUSY": "Another client is opening this thread. Check Sessions before trying again."

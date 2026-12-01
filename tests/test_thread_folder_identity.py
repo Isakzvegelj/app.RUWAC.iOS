@@ -46,3 +46,17 @@ class ThreadFolderTests(unittest.TestCase):
                 self.assertEqual(replaced.stdout, "")
                 refreshed, = request("list", query=provider.title() + " fixture")["result"]["threads"]
                 self.assertNotEqual(refreshed["folder_identity"], reviewed["folder_identity"])
+                # Mirror the released daemon's job.query path after the original directory was renamed.
+                sessions = json.loads(fixture.state.read_text())
+                live, = [item for item in sessions if not item["ended"]]
+                live["cwd"] = str(root / "previous")
+                fixture.state.write_text(json.dumps(sessions))
+                reviewed["folder_identity"] = refreshed["folder_identity"]
+                self.assertEqual(request("resume", **reviewed)["error"]["code"], "PANE_FOLDER")
+                self.assertEqual(len((root / "thread-launches.jsonl").read_text().splitlines()), 1)
+                nested = fixture.project / "subdirectory"
+                nested.mkdir()
+                live["cwd"] = str(nested)
+                fixture.state.write_text(json.dumps(sessions))
+                self.assertEqual(request("resume", **reviewed)["result"],
+                                 dict(created=False, session_id=live["session"], pane_id=live["pane"]))
