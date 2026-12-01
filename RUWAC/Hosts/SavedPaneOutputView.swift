@@ -20,7 +20,7 @@ struct SavedPaneOutputView: View {
     @State private var showingThreads = false
     @State private var didStart = false
     @State private var failure: String?
-    @State private var uncertain = false
+    @State private var deliveryNotice: String?
     @State private var checkedOutputAvailable = false
     @State private var proposed: ProposedInput?
     @State private var confirming = false
@@ -45,7 +45,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && !uncertain && pending == nil && scenePhase == .active
+        snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active
     }
 
     var body: some View {
@@ -110,13 +110,19 @@ struct SavedPaneOutputView: View {
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
-                Text("\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))")
+                let destination = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
+                if let text = proposed?.input.draft {
+                    Text(verbatim: destination + "\n\n" + text)
+                } else {
+                    Text(verbatim: destination)
+                }
             }
         }
     }
 
     private var confirmationTitle: String {
         if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
+        if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
         return "Paste and Send Enter"
     }
 
@@ -131,9 +137,9 @@ struct SavedPaneOutputView: View {
             if let failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary)
             }
-            if uncertain {
-                Text(TerminalInputError.deliveryUncertain.localizedDescription).font(.footnote)
-                Button("I checked the terminal") { uncertain = false }
+            if let deliveryNotice {
+                Text(deliveryNotice).font(.footnote)
+                Button("I checked the terminal") { self.deliveryNotice = nil }
                     .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
             }
             if snapshot?.ended == false {
@@ -157,6 +163,8 @@ struct SavedPaneOutputView: View {
                             .buttonStyle(.bordered)
                             .disabled(!inputEnabled)
                         Menu("Keys") {
+                            Button("Paste without Enter") { propose(.text(draft, sendEnter: false)) }
+                                .disabled(TerminalInput.bracketed(draft) == nil)
                             ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in
                                 Button(key.rawValue) { propose(.key(key)) }
                             }
@@ -228,7 +236,7 @@ struct SavedPaneOutputView: View {
 
             try Task.checkCancellation()
             snapshot = first
-            checkedOutputAvailable = uncertain
+            checkedOutputAvailable = deliveryNotice != nil
             while live {
                 try await Task.sleep(for: .seconds(2))
                 let next = try await client.snapshot(of: terminal.pane, format: .ansi)
@@ -258,17 +266,22 @@ struct SavedPaneOutputView: View {
         self.proposed = nil
     }
 
+    private func requireDraftInspection(_ message: String) {
+        deliveryNotice = message
+        job = nil
+        checkedOutputAvailable = false
+        if credential != nil { refresh() }
+    }
+
     private func deliver(_ action: PendingInput) async {
         let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
-            if case .text(let sent) = action.proposal.input, sent == draft { draft = "" }
+            if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(draft.utf8) { draft = "" }
             if credential != nil { refresh() }
-        } catch TerminalInputError.deliveryUncertain {
-            uncertain = true
-            checkedOutputAvailable = false
-            if credential != nil { refresh() }
+        } catch let error as TerminalInputError where error.requiresDraftInspection {
+            requireDraftInspection(error.localizedDescription)
         } catch {
             disconnect(error)
         }

@@ -33,7 +33,12 @@ struct TerminalJob: Decodable, Equatable, Sendable {
 }
 
 enum TerminalInput: Equatable, Sendable {
-    case text(String), key(TerminalKey)
+    case text(String, sendEnter: Bool = true), key(TerminalKey)
+
+    var draft: String? {
+        if case .text(let text, _) = self { return text }
+        return nil
+    }
 
     private static let pasteStart = "\u{1B}[200~"
     private static let pasteEnd = "\u{1B}[201~"
@@ -86,14 +91,24 @@ enum TerminalKey: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum TerminalInputError: LocalizedError, Equatable {
-    case targetChanged, processReplaced, invalidDraft, deliveryUncertain
+    case targetChanged, processReplaced, invalidDraft, pasteQueuedWithoutEnter, deliveryUncertain
 
     var errorDescription: String? {
         switch self {
         case .targetChanged: "The terminal or its foreground process changed. Reconnect and verify the target."
         case .processReplaced: "This pane’s process was replaced. Go back and choose the terminal again."
         case .invalidDraft: "Enter plain text under 32 KiB. Only tabs and line breaks are allowed as control characters."
+        case .pasteQueuedWithoutEnter: "The terminal queued the paste. Enter was withheld because the app couldn’t verify the target again. Check the draft before sending more input."
         case .deliveryUncertain: "Input may have reached the terminal. Check the output before sending anything else."
+        }
+    }
+}
+
+extension TerminalInputError {
+    var requiresDraftInspection: Bool {
+        switch self {
+        case .targetChanged, .processReplaced, .invalidDraft: false
+        default: true
         }
     }
 }
