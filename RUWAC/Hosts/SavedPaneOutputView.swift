@@ -83,6 +83,7 @@ struct SavedPaneOutputView: View {
             if showsThreads {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Threads", systemImage: "list.bullet.rectangle") {
+                        suspendDictation()
                         drafting = false
                         showingThreads = true
                     }
@@ -110,14 +111,13 @@ struct SavedPaneOutputView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { transcriptReview = nil }
-            if phase == .background { dictation.suspend() }
+            if phase == .background { suspendDictation() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
             dictation.handleInterruption($0)
         }
         .onDisappear {
-            transcriptReview = nil
-            dictation.suspend()
+            suspendDictation()
             if let identity {
                 paneTranscripts.save(dictation.transcript, host: host, job: identity)
             }
@@ -177,6 +177,11 @@ struct SavedPaneOutputView: View {
             Text(issue).font(.footnote).foregroundStyle(.secondary)
         }
         if let dictationNotice { Text(dictationNotice).font(.footnote) }
+    }
+
+    private func suspendDictation() {
+        transcriptReview = nil
+        dictation.suspend()
     }
 
     private var canReviewDictation: Bool {
@@ -267,7 +272,7 @@ struct SavedPaneOutputView: View {
 
     private func reconnect() {
         guard pending == nil else { return }
-        transcriptReview = nil
+        suspendDictation()
         if host.auth == .password {
             passwordPrompt = true
         } else {
@@ -277,8 +282,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func connect(_ credential: SSHCredential) {
-        transcriptReview = nil
-        dictation.suspend()
+        suspendDictation()
         failure = nil
         job = nil
         checkedOutputAvailable = false
@@ -287,8 +291,7 @@ struct SavedPaneOutputView: View {
     }
 
     private func disconnect(_ error: any Error) {
-        transcriptReview = nil
-        dictation.suspend()
+        suspendDictation()
         failure = error.localizedDescription
         credential = nil
         job = nil
@@ -304,7 +307,7 @@ struct SavedPaneOutputView: View {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
-                dictation.suspend()
+                suspendDictation()
                 snapshot = first
                 job = nil
                 return
@@ -319,6 +322,7 @@ struct SavedPaneOutputView: View {
                         if let restored = paneTranscripts.restoredTranscript(host: host, previous: identity,
                                                                              current: current, pending: dictation.transcript) {
                             dictation.cancel()
+                            dictationNotice = nil
                             dictation = PaneDictation(transcript: restored)
                         }
                         identity = current
@@ -340,7 +344,7 @@ struct SavedPaneOutputView: View {
                     snapshot = next
                 }
                 if next.ended {
-                    dictation.suspend()
+                    suspendDictation()
                     job = nil
                     return
                 }
