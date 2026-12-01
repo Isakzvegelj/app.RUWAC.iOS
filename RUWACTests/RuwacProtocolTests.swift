@@ -3,6 +3,47 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
+    @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
+        let utf8 = Data("界".utf8)
+        let frame = try ProtocolFrame.encode(utf8)
+        #expect(frame == Data([0, 0, 0, 3, 0xE7, 0x95, 0x8C]))
+        #expect(try ProtocolFrame.decode(frame) == utf8)
+        let invalid: [Data] = [
+            Data([0, 0, 0, 0]), Data([0, 16, 0, 1]), Data([0, 0, 0, 3, 0xE7]),
+            Data([0, 0, 0, 1, 0x20, 0x20]), Data([0, 0, 0, 1, 0xFF]),
+        ]
+        for frame in invalid {
+            #expect(throws: WireError.invalidFrame) { try ProtocolFrame.decode(frame) }
+        }
+    }
+
+    @Test func bundledFixturePreservesWindowOrderingAndEndedHistory() async throws {
+        let client = RuwacClient(transport: FixtureTransport(delay: .zero))
+        let sessions = try await client.sessions()
+        #expect(sessions.map(\.name) == ["Workshop", "Archived session"])
+
+        let workshop = try #require(sessions.first)
+        let work = try await client.inventory(in: workshop)
+        #expect(work.map(\.name) == ["Build log", "Shell"])
+        #expect(work.map { $0.panes.count } == [2, 1])
+        let livePane = try #require(work.first?.panes.first)
+        let live = try await client.snapshot(of: livePane)
+        #expect(live.text.contains("ž 界 é"))
+        #expect(!live.ended)
+        let styled = try await client.snapshot(of: livePane, format: .ansi)
+        #expect(styled.format == .ansi)
+        #expect(TerminalOutput(styled.text, format: styled.format).plainText == live.text + "\n")
+
+        let archived = try #require(sessions.last)
+        let history = try await client.inventory(in: archived)
+        let endedPane = try #require(history.first?.panes.first)
+        #expect(endedPane.ended)
+        let ended = try await client.snapshot(of: endedPane, format: .ansi)
+        #expect(ended.format == .plain)
+        #expect(ended.ended && ended.text.contains("Process exited"))
+        #expect(try await RuwacClient(transport: FixtureTransport(host: .empty, delay: .zero)).sessions().isEmpty)
+    }
+
     @Test func threadPickerUsesTheReviewedSessionAndFixedProviderArguments() async throws {
         let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "work")
         let window = "window_" + String(repeating: "2", count: 32)
@@ -63,47 +104,6 @@ struct RuwacProtocolTests {
         await #expect(throws: ThreadPickerError.sessionChanged) {
             try await client.openThreadPicker(.codex, in: .init(id: "old", name: "work"), operation: UUID())
         }
-    }
-
-    @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
-        let utf8 = Data("界".utf8)
-        let frame = try ProtocolFrame.encode(utf8)
-        #expect(frame == Data([0, 0, 0, 3, 0xE7, 0x95, 0x8C]))
-        #expect(try ProtocolFrame.decode(frame) == utf8)
-        let invalid: [Data] = [
-            Data([0, 0, 0, 0]), Data([0, 16, 0, 1]), Data([0, 0, 0, 3, 0xE7]),
-            Data([0, 0, 0, 1, 0x20, 0x20]), Data([0, 0, 0, 1, 0xFF]),
-        ]
-        for frame in invalid {
-            #expect(throws: WireError.invalidFrame) { try ProtocolFrame.decode(frame) }
-        }
-    }
-
-    @Test func bundledFixturePreservesWindowOrderingAndEndedHistory() async throws {
-        let client = RuwacClient(transport: FixtureTransport(delay: .zero))
-        let sessions = try await client.sessions()
-        #expect(sessions.map(\.name) == ["Workshop", "Archived session"])
-
-        let workshop = try #require(sessions.first)
-        let work = try await client.inventory(in: workshop)
-        #expect(work.map(\.name) == ["Build log", "Shell"])
-        #expect(work.map { $0.panes.count } == [2, 1])
-        let livePane = try #require(work.first?.panes.first)
-        let live = try await client.snapshot(of: livePane)
-        #expect(live.text.contains("ž 界 é"))
-        #expect(!live.ended)
-        let styled = try await client.snapshot(of: livePane, format: .ansi)
-        #expect(styled.format == .ansi)
-        #expect(TerminalOutput(styled.text, format: styled.format).plainText == live.text + "\n")
-
-        let archived = try #require(sessions.last)
-        let history = try await client.inventory(in: archived)
-        let endedPane = try #require(history.first?.panes.first)
-        #expect(endedPane.ended)
-        let ended = try await client.snapshot(of: endedPane, format: .ansi)
-        #expect(ended.format == .plain)
-        #expect(ended.ended && ended.text.contains("Process exited"))
-        #expect(try await RuwacClient(transport: FixtureTransport(host: .empty, delay: .zero)).sessions().isEmpty)
     }
 
     @Test func errorReplyPreservesStaleTargetCode() async throws {

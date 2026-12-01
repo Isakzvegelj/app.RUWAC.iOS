@@ -216,10 +216,10 @@ struct RuwacRequest: Codable {
         case windows = "window.list"
         case panes = "pane.list"
         case capture = "pane.capture"
-        case openPicker = "window.create"
         case job = "job.query"
         case sendText = "pane.sendText"
         case sendKey = "pane.sendKey"
+        case openPicker = "window.create"
     }
 
     struct Parameters: Codable, Equatable {

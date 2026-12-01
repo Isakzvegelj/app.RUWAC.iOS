@@ -118,27 +118,6 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
-    func testPickerTransportRejectsUnreviewedCommandsBeforeSSH() async throws {
-        let host = SavedHost(name: "Test", hostname: "127.0.0.1", port: 1, username: "test",
-                             fingerprint: "SHA256:" + String(repeating: "A", count: 43))
-        let session = "session_" + String(repeating: "1", count: 32)
-        let provider = ThreadProvider.codex
-        let valid = RuwacRequest.Parameters(session: session, name: provider.windowTitle, argv: provider.arguments)
-        var changed = valid
-        changed.argv = ["codex", "exec"]
-        for (enabled, params) in [(false, valid), (true, changed)] {
-            let transport = SavedSSHTransport(host: host, credential: .password("fixture"), allowsThreadPicker: enabled)
-            let request = RuwacRequest(version: 0, id: UUID().uuidString, method: .openPicker,
-                                       params: params, operation: UUID().uuidString)
-            do {
-                _ = try await transport.exchange(ProtocolFrame.encode(JSONEncoder().encode(request)))
-                XCTFail("Unreviewed provider command was accepted")
-            } catch let error as SavedSSHError {
-                XCTAssertEqual(error, .remoteFailure)
-            }
-        }
-    }
-
     func testInputChecksForegroundAndNeverContinuesAfterAnUncertainPaste() async throws {
         let fixture = try Fixture.read()
         let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "Fixture")
@@ -173,6 +152,27 @@ final class SavedSSHTransportTests: XCTestCase {
         try await client.submit(.key(.enter), to: target, session: session, pane: pane)
         let snapshot = try await client.snapshot(of: pane)
         XCTAssertTrue(snapshot.text.contains("Enter receipts 1"))
+    }
+
+    func testPickerTransportRejectsUnreviewedCommandsBeforeSSH() async throws {
+        let host = SavedHost(name: "Test", hostname: "127.0.0.1", port: 1, username: "test",
+                             fingerprint: "SHA256:" + String(repeating: "A", count: 43))
+        let session = "session_" + String(repeating: "1", count: 32)
+        let provider = ThreadProvider.codex
+        let valid = RuwacRequest.Parameters(session: session, name: provider.windowTitle, argv: provider.arguments)
+        var changed = valid
+        changed.argv = ["codex", "exec"]
+        for (enabled, params) in [(false, valid), (true, changed)] {
+            let transport = SavedSSHTransport(host: host, credential: .password("fixture"), allowsThreadPicker: enabled)
+            let request = RuwacRequest(version: 0, id: UUID().uuidString, method: .openPicker,
+                                       params: params, operation: UUID().uuidString)
+            do {
+                _ = try await transport.exchange(ProtocolFrame.encode(JSONEncoder().encode(request)))
+                XCTFail("Unreviewed provider command was accepted")
+            } catch let error as SavedSSHError {
+                XCTAssertEqual(error, .remoteFailure)
+            }
+        }
     }
 
     func testCustomSocketIsShellQuoted() {
