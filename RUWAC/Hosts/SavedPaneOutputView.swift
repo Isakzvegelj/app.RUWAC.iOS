@@ -7,6 +7,7 @@ struct SavedPaneOutputView: View {
     var initialCredential: SSHCredential? = nil
     var showsThreads = true
 
+    @Environment(\.connectionTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var drafting: Bool
     @State private var credential: SSHCredential?
@@ -45,7 +46,7 @@ struct SavedPaneOutputView: View {
 
     private var inputEnabled: Bool {
         credential != nil && job?.acceptsInput == true && failure == nil &&
-        snapshot?.ended == false && deliveryNotice == nil && pending == nil && scenePhase == .active
+        snapshot?.ended == false && deliveryNotice == nil && pending == nil && tabActive && scenePhase == .active
     }
 
     var body: some View {
@@ -91,13 +92,24 @@ struct SavedPaneOutputView: View {
             if let initialCredential { connect(initialCredential) }
             else { reconnect() }
         }
-        .task(id: Refresh(revision: revision, foreground: scenePhase == .active)) {
-            guard scenePhase == .active, let credential else { return }
+        .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
+            guard tabActive, scenePhase == .active, let credential else { return }
             await observe(using: credential)
         }
         .task(id: pending?.id) {
             guard let pending else { return }
             await deliver(pending)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                drafting = false
+                showingThreads = false
+                job = nil
+                checkedOutputAvailable = false
+                passwordPrompt = false
+                confirming = false
+                proposed = nil
+            }
         }
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(login: host.login) { connect(.password($0)) }
