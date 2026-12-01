@@ -3,6 +3,13 @@ import XCTest
 @testable import RUWAC
 
 final class SavedSSHTransportTests: XCTestCase {
+    func testOnlyPossiblyDeliveredInputRequiresDraftInspection() {
+        XCTAssertTrue(TerminalInputError.deliveryUncertain.requiresDraftInspection)
+        for error in [TerminalInputError.targetChanged, .processReplaced, .invalidDraft] {
+            XCTAssertFalse(error.requiresDraftInspection)
+        }
+    }
+
     func testDeviceKeyAndReplyValidationAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let key = try XCTUnwrap(Data(base64Encoded: fixture.clientSeed))
