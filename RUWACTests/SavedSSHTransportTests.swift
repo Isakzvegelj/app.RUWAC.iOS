@@ -3,6 +3,22 @@ import XCTest
 @testable import RUWAC
 
 final class SavedSSHTransportTests: XCTestCase {
+    func testRouteCheckVerifiesTheSavedPinWithoutSigningIn() async throws {
+        let fixture = try Fixture.read()
+        var host = fixture.host(username: "pin-probe")
+        try await SavedSSHTransport.checkRoute(for: host)
+        host.fingerprint += "="
+        try await SavedSSHTransport.checkRoute(for: host)
+
+        host.fingerprint = "SHA256:" + String(repeating: "A", count: 43)
+        do {
+            try await SavedSSHTransport.checkRoute(for: host)
+            XCTFail("The route check accepted a changed key")
+        } catch let error as SavedSSHError {
+            XCTAssertEqual(error, .changedFingerprint)
+        }
+    }
+
     func testDeviceKeyAndReplyValidationAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let key = try XCTUnwrap(Data(base64Encoded: fixture.clientSeed))

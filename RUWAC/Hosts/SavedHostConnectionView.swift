@@ -64,6 +64,10 @@ struct SavedHostConnectionView: View {
             }
             Section("Connection details") {
                 HostMetadataRows(host: host)
+                if !host.fingerprint.isEmpty && !host.username.isEmpty {
+                    SavedHostRouteCheck(host: host)
+                        .id(host)
+                }
                 if host.auth == .phoneKey {
                     Button("Show Phone SSH Key", action: showPublicKey)
                 }

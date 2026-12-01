@@ -45,6 +45,11 @@ struct SavedHost: Codable, Hashable, Identifiable {
         username.isEmpty ? address : "\(username)@\(address)"
     }
 
+    func acceptsFingerprint(_ presented: String) -> Bool {
+        let expected = fingerprint.hasSuffix("=") ? String(fingerprint.dropLast()) : fingerprint
+        return !expected.isEmpty && expected == presented
+    }
+
     func validate(requireUsername: Bool = false) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.utf16.count <= 100 else {
             throw HostCatalogError.message("Enter a host name.")
