@@ -220,17 +220,19 @@ struct RuwacRequest: Codable {
     static let snapshotLines = 200
 
     enum Method: String, Codable {
+        case jobs = "job.list"
         case sessions = "session.list"
         case windows = "window.list"
         case panes = "pane.list"
         case capture = "pane.capture"
-        case jobs = "job.list"
         case job = "job.query"
         case sendText = "pane.sendText"
         case sendKey = "pane.sendKey"
     }
 
     struct Parameters: Codable, Equatable {
+        var offset: Int? = nil
+        var limit: Int? = nil
         var session: String? = nil
         var pane: String? = nil
         var lines: Int? = nil
@@ -238,8 +240,6 @@ struct RuwacRequest: Codable {
         var format: CaptureFormat? = nil
         var text: String? = nil
         var key: String? = nil
-        var offset: Int? = nil
-        var limit: Int? = nil
     }
 
     let version: Int

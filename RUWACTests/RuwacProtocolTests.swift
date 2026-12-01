@@ -3,6 +3,20 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
+    @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
+        let utf8 = Data("界".utf8)
+        let frame = try ProtocolFrame.encode(utf8)
+        #expect(frame == Data([0, 0, 0, 3, 0xE7, 0x95, 0x8C]))
+        #expect(try ProtocolFrame.decode(frame) == utf8)
+        let invalid: [Data] = [
+            Data([0, 0, 0, 0]), Data([0, 16, 0, 1]), Data([0, 0, 0, 3, 0xE7]),
+            Data([0, 0, 0, 1, 0x20, 0x20]), Data([0, 0, 0, 1, 0xFF]),
+        ]
+        for frame in invalid {
+            #expect(throws: WireError.invalidFrame) { try ProtocolFrame.decode(frame) }
+        }
+    }
+
     @Test func dashboardPagesAcrossSessionsAndRejectsChangedMembership() async throws {
         for changed in [false, true] {
             let client = RuwacClient(transport: ReplyStub { query in
@@ -44,20 +58,6 @@ struct RuwacProtocolTests {
             #"{"version":0,"id":"REQUEST","result":{"jobs":[],"total":129,"offset":0,"membership":"large"}}"#
         })
         await #expect(throws: DashboardError.capacityExceeded) { try await client.dashboardJobs() }
-    }
-
-    @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
-        let utf8 = Data("界".utf8)
-        let frame = try ProtocolFrame.encode(utf8)
-        #expect(frame == Data([0, 0, 0, 3, 0xE7, 0x95, 0x8C]))
-        #expect(try ProtocolFrame.decode(frame) == utf8)
-        let invalid: [Data] = [
-            Data([0, 0, 0, 0]), Data([0, 16, 0, 1]), Data([0, 0, 0, 3, 0xE7]),
-            Data([0, 0, 0, 1, 0x20, 0x20]), Data([0, 0, 0, 1, 0xFF]),
-        ]
-        for frame in invalid {
-            #expect(throws: WireError.invalidFrame) { try ProtocolFrame.decode(frame) }
-        }
     }
 
     @Test func bundledFixturePreservesWindowOrderingAndEndedHistory() async throws {
