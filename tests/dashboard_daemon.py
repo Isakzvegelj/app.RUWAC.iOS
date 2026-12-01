@@ -73,7 +73,7 @@ def verify(binary, directory, frontend, picker):
                        protocol / "TerminalInput.swift", protocol / "DashboardJob.swift"]
             flags = []
             if picker:
-                sources.extend([protocol / "ThreadPicker.swift", protocol / "SavedThreads.swift"])
+                sources.extend([protocol / "ThreadPicker.swift", protocol / "ThreadProvider.swift"])
                 flags = ["-D", "DASHBOARD_PICKER"]
             subprocess.run([frontend, "-interpret", "-swift-version", "6", "-module-cache-path", directory / "modules",
                             *flags, *sources, "--", binary, socket, trigger], env={**os.environ, **environment}, check=True, timeout=60)
