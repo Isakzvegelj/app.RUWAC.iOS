@@ -7,27 +7,6 @@ enum HostImport {
         "id", "name", "hostname", "port", "username", "group", "fingerprint", "executable", "socket", "auth",
     ]
 
-    static func read(from url: URL) throws -> [SavedHost] {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-
-        var coordinationError: NSError?
-        var result: Result<Data, any Error>?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { file in
-            result = Result { try readBoundedFile(file, limit: maximumBytes) }
-        }
-        guard coordinationError == nil, let result else {
-            throw HostCatalogError.message("Unable to open host JSON.")
-        }
-        let data: Data
-        do {
-            data = try result.get()
-        } catch {
-            throw HostCatalogError.message("Unable to read host JSON.")
-        }
-        return try parse(data)
-    }
-
     static func parse(_ data: Data) throws -> [SavedHost] {
         guard data.count <= maximumBytes else {
             throw HostCatalogError.message("Host JSON must be at most 2 MiB.")
@@ -113,62 +92,6 @@ enum HostImport {
         )
         try host.validate()
         return host
-    }
-}
-
-struct HostImportPlan: Equatable {
-    struct Correction: Identifiable, Equatable {
-        let previous: SavedHost
-        let incoming: SavedHost
-
-        var id: String { previous.id }
-
-        var replacement: SavedHost {
-            var host = incoming
-            host.id = previous.id
-            host.fingerprint = ""
-            return host
-        }
-    }
-
-    private(set) var added: [SavedHost] = []
-    private(set) var corrections: [Correction] = []
-    private(set) var skipped = 0
-
-    init(incoming: [SavedHost], existing: [SavedHost]) throws {
-        var correctedIDs: Set<String> = []
-        for host in incoming {
-            let matches = existing.filter {
-                $0.id == host.id
-                    || $0.endpoint == host.endpoint
-                    || ($0.username == host.username && $0.name.caseInsensitiveCompare(host.name) == .orderedSame)
-            }
-            guard matches.count <= 1 else {
-                throw HostCatalogError.message("\(host.name) matches multiple saved hosts. Resolve those entries before importing.")
-            }
-            guard let previous = matches.first else {
-                added.append(host)
-                continue
-            }
-            if previous.endpoint == host.endpoint,
-               host.fingerprint.isEmpty || previous.fingerprint == host.fingerprint,
-               previous.executable == host.executable, previous.socket == host.socket {
-                skipped += 1
-            } else {
-                guard correctedIDs.insert(previous.id).inserted else {
-                    throw HostCatalogError.message("Multiple rows would replace \(previous.name). Correct the JSON file and try again.")
-                }
-                corrections.append(Correction(previous: previous, incoming: host))
-            }
-        }
-    }
-
-    func applying(to existing: [SavedHost], approveCorrections: Bool) throws -> [SavedHost] {
-        guard corrections.isEmpty || approveCorrections else {
-            throw HostCatalogError.message("Approve the corrected connection details before importing.")
-        }
-        let correctedIDs = Set(corrections.map(\.id))
-        return existing.filter { !correctedIDs.contains($0.id) } + added + corrections.map(\.replacement)
     }
 }
 

@@ -12,6 +12,33 @@ enum HostAuthentication: String, Codable, CaseIterable {
     }
 }
 
+/// Linux socket paths retain their original UTF-8 bytes in storage and identity comparisons.
+@propertyWrapper
+struct SocketPath: Codable, Hashable {
+    var wrappedValue: String
+
+    init(wrappedValue: String) {
+        self.wrappedValue = wrappedValue
+    }
+
+    init(from decoder: Decoder) throws {
+        wrappedValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.wrappedValue.utf8.elementsEqual(rhs.wrappedValue.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(Data(wrappedValue.utf8))
+    }
+}
+
 struct SavedHost: Codable, Hashable, Identifiable {
     static let defaultPort = 9223
     static let defaultExecutable = "ruwac"
@@ -24,7 +51,7 @@ struct SavedHost: Codable, Hashable, Identifiable {
     var group = ""
     var fingerprint = ""
     var executable = Self.defaultExecutable
-    var socket = ""
+    @SocketPath var socket = ""
     var auth = HostAuthentication.password
 
     struct Endpoint: Equatable, Hashable {

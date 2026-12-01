@@ -25,6 +25,11 @@ struct HostImportReviewView: View {
                                 HostMetadataRows(host: correction.previous)
                                 Text("Incoming").font(.headline)
                                 HostMetadataRows(host: correction.incoming)
+                                if let bytes = correction.socketByteDifference {
+                                    Text("These socket paths have different UTF-8 bytes.")
+                                    LabeledContent("Saved bytes", value: bytes.saved)
+                                    LabeledContent("Incoming bytes", value: bytes.incoming)
+                                }
                             } label: {
                                 Text(verbatim: correction.incoming.name)
                                 Text(verbatim: "\(correction.previous.login) → \(correction.incoming.login)")
