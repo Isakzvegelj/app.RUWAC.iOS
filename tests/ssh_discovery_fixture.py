@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
 
 
+DASHBOARD_USERS = {"dashboard-live", "dashboard-replaced"}
 USERNAME = "fixture"
 INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss"}
 EXECUTABLE = "/fixture/ruwac"
@@ -67,7 +68,7 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
-        accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
+        accepted = (allowed or username in DASHBOARD_USERS) and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
             self.username = username
@@ -153,6 +154,11 @@ def discovery_reply(query, username, audit, terminal, threads=None):
         assert type(query["version"]) is int and query["version"] == 0
         uuid.UUID(query["id"])
         audit("request", method=method, pane=params.get("pane"), username=username)
+        if username in DASHBOARD_USERS:
+            assert method == "job.query"
+            job = terminal.request(method, params, username, operation)
+            job["foreground"]["command"] = "codex" if username == "dashboard-live" else "claude"
+            return {"version": 0, "id": query["id"], "result": job}, 0
         if username not in INTERACTIVE:
             assert method == "job.query"
             return {"version": 0, "id": query["id"],
@@ -167,6 +173,7 @@ def discovery_reply(query, username, audit, terminal, threads=None):
         audit("request", method=method, username=username)
         rows = [{"pane": pane, "window": BUILD_WINDOW, "window_name": "SSH build window",
                  "session": SESSION_ID, "session_name": "SSH fixture session", "pane_ended": ended,
+                 "pid": 401, "started_ms": 1234,
                  "foreground": {"command": "codex", "pid": 901} if not ended else None}
                 for pane, ended in [(RUNNING_PANE, False), (ENDED_PANE, True)]]
         return {"version": 0, "id": query["id"], "result": {"jobs": rows, "offset": 0, "total": 2,

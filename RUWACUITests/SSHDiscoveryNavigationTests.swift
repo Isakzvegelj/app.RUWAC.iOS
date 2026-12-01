@@ -3,8 +3,24 @@ import XCTest
 final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
     func testAgentDashboardOpensTheSelectedLivePane() throws {
+        let app = try openDashboardPane(username: "dashboard-live")
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+        XCTAssertEqual(output.label, "SSH running pane output")
+    }
+
+    @MainActor
+    func testDashboardRequiresRefreshWhenTheSelectedAgentChanges() throws {
+        let app = try openDashboardPane(username: "dashboard-replaced")
+        XCTAssertTrue(app.staticTexts["This dashboard row changed. Return to Agents and Panes and refresh before opening it."].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Send to terminal"].exists)
+        XCTAssertFalse(app.staticTexts["snapshot-output"].exists)
+    }
+
+    @MainActor
+    private func openDashboardPane(username: String) throws -> XCUIApplication {
         let fixture = try Fixture.read()
-        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fixture")
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: username)
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
         let dashboard = app.buttons["Agents and Panes"]
@@ -16,9 +32,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(pane.label.contains("Codex"))
         pane.tap()
         try signIn(app, password: fixture.password)
-        let output = app.staticTexts["snapshot-output"]
-        XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH running pane output")
+        return app
     }
 
     @MainActor
