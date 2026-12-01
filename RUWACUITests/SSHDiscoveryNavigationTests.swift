@@ -4,7 +4,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
     func testFirstUseVerifiesThenShowsReadOnlyPaneOutput() throws {
         let fixture = try Fixture.read()
-        let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "fixture")
+        let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "refresh-ui")
         let discover = app.buttons["Discover Sessions"]
         XCTAssertTrue(discover.waitForExistence(timeout: 8))
         discover.tap()
@@ -42,13 +42,15 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(output.waitForExistence(timeout: 12))
         XCTAssertEqual(output.label, "SSH running pane output")
         XCTAssertTrue(app.staticTexts["Live snapshot · Read-only"].exists)
-        app.buttons["Terminal options"].tap()
-        app.buttons["Turn terminal colors off"].tap()
+        let options = app.buttons["inline-terminal-options"]
+        options.tap()
+        let disableColors = app.buttons["Turn terminal colors off"]
+        XCTAssertTrue(disableColors.waitForExistence(timeout: 8))
+        disableColors.tap()
         app.buttons["Refresh"].tap()
-        XCTAssertTrue(output.waitForExistence(timeout: 12))
-        XCTAssertEqual(output.label, "SSH running pane output")
-        app.buttons["Terminal options"].tap()
-        XCTAssertTrue(app.buttons["Turn terminal colors on"].exists)
+        XCTAssertTrue(waitForLabel(output, containing: "SSH refreshed pane output"))
+        options.tap()
+        XCTAssertTrue(app.buttons["Turn terminal colors on"].waitForExistence(timeout: 8))
     }
 
     @MainActor
@@ -225,7 +227,8 @@ extension SSHDiscoveryNavigationTests {
         XCTAssertTrue(session.waitForExistence(timeout: 12))
         session.tap()
         try signIn(app, password: fixture.password)
-        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        let pane = app.descendants(matching: .any)
+            .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 12))
         pane.tap()
         try signIn(app, password: fixture.password)

@@ -155,6 +155,7 @@ struct SnapshotPresentation: View {
                 } label: {
                     Label("Terminal options", systemImage: "ellipsis.circle")
                 }
+                .accessibilityIdentifier("inline-terminal-options")
             }
         }
         .fullScreenCover(isPresented: $fullscreen) {
