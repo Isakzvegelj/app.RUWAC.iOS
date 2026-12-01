@@ -1,12 +1,5 @@
 import Foundation
 
-enum ThreadProvider: String, CaseIterable, Identifiable, Codable, Sendable {
-    case codex, claude
-
-    var id: String { rawValue }
-    var name: String { self == .codex ? "Codex" : "Claude" }
-}
-
 struct SavedThread: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
