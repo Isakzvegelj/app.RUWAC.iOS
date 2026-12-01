@@ -14,6 +14,24 @@ define the wire behavior. The protocol change review below uses Linux 0.4.81 as
 its comparison baseline. The reference versions are independent of the iOS
 release version.
 
+## Linux SSH transport regression
+
+From the checkout root, run the protocol, terminal-output and SSH transport suites with Swift 6.2 or
+later, Python 3 and the fixture's Paramiko 4.0.0 dependency available.
+
+```sh
+python3 tests/check_linux_ssh.py
+```
+
+The runner uses the repository's package revisions and caches build products
+under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
+credentials, runs `RuwacProtocolTests`, `TerminalOutputTests` and
+`SavedSSHTransportTests`, verifies the results and stops the fixture. The generated Ed25519 key exercises SSH public-key
+authentication. Apple Keychain behavior and the iPhone and iPad UI require separate
+verification on Apple platforms.
+
+Pass `--live-daemon /path/to/ruwac` to `tests/check_linux_ssh.py` on Linux to also qualify an actual daemon. The runner creates two disposable PTYs in the checkout, then uses the production Swift SSH transport to read both through independently authenticated connections. It verifies the session, window, pane, process ID, start time and visible marker across reconnect. The SSH fixture accepts only inventory, job lookup and bounded capture for the live account.
+
 ## Parity and ownership
 
 | Workflow | Current SwiftUI behavior | Remaining parity |
@@ -22,7 +40,7 @@ release version.
 | Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. Running saved panes poll while the app is active and can follow the latest output. | Event streaming, next-window navigation, pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
 | Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot. Manual refresh keeps the color setting. | Refresh within fullscreen and restoration of its scroll position. Connection and input controls depend on live transport. |
 | Reconnect | Reconnect retains the draft and last snapshot and checks the same saved SSH endpoint, session, window, pane, root PID and process start time. | Persist drafts and connection tabs across navigation and app restarts. |
-| Saved Codex/Claude threads | Pending. | Add searchable, paged metadata. Explicit resume must resolve the exact thread ID and folder, preserve the current pane, and handle reuse or refusal. Keep internal reviews unresumable. |
+| Saved Codex/Claude threads | Search saved names and folders by provider, page through results, and optionally view internal Codex reviews. Confirming resume rechecks the exact ID and saved folder. It opens or reuses a separate terminal and preserves the original pane and draft. | Device acceptance against owner accounts. Modern Codex indexes without review-source metadata remain readable with resume disabled. |
 | Explicit input, images and files | Confirmed bracketed paste plus Enter, standalone Enter, Tab, Escape, Up, Down, Left, Right, and Shift+Left. The client verifies the exact pane and foreground process before each request and holds the draft on uncertain delivery. | Prompt pickers, new-window creation, and the Android image preview and attachment flow. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
 | Host trust and credentials | Explicit first-use SHA256 verification, pinned handshakes and changed-key refusal. Passwords are requested per discovery. A device-only Keychain Ed25519 key supports manual public-key enrollment. | Optional Keychain password saving, key enrollment from the app and remote installation or updates. |
 | Speech | Pending. | On-device dictation into an editable draft and accessible TTS for a selected snapshot. Validate Apple speech availability and permissions. |
@@ -31,6 +49,19 @@ release version.
 | GTK, RDP, web preview and desktop services | Outside the phone port scope. | Keep PTYs, focus, terminal buffers, checkpoints and provider processes in the Linux daemon. |
 
 ## Protocol and app structure
+
+The saved-thread intake verified Android **0.2.14, build 22** and Linux
+**0.4.96**. Linux has no thread-specific daemon RPC. The iOS helper uses
+Python 3 on the pinned SSH host to return bounded account metadata. It reads a
+Codex SQLite index or Claude project metadata, never returning transcript
+messages or storage paths. Resume rechecks the folder, excludes internal
+reviews and ambiguous threads, and serializes launches with Android's private
+per-thread lock. It starts the provider's standard CLI resume operation by
+passing the saved folder and ID as arguments to a fixed command. The only
+daemon mutation is an explicitly confirmed `session.create` on the saved
+socket. Ended sessions are preserved. When more than one live pane matches,
+the picker asks the user to select a terminal from Sessions. An unconfirmed
+result requires inventory inspection before retry.
 
 The terminal screen uses one bounded capture at a time, two seconds apart,
 with manual refresh and a pause toggle. The daemon's `job.query` supplies the

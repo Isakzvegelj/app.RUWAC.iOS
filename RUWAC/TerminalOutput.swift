@@ -1,4 +1,8 @@
+#if canImport(SwiftUI)
 import SwiftUI
+#else
+import Foundation
+#endif
 
 struct TerminalOutput {
     struct Run: Equatable {
@@ -187,6 +191,7 @@ struct TerminalOutput {
         }
     }
 
+    #if canImport(SwiftUI)
     func attributedText(foreground: Color, background: Color) -> AttributedString {
         var text = AttributedString()
         for run in runs {
@@ -216,4 +221,5 @@ struct TerminalOutput {
             blue: Double(rgb & 0xff) / 255
         )
     }
+    #endif
 }
