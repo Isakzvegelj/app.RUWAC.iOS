@@ -168,7 +168,6 @@ struct HostCatalogTests {
         draft.id = "changed-id"
         draft.name = "Renamed node"
         draft.hostname = "NODE.example"
-        draft.socket = "/tmp/ruwac-test.sock"
         draft.fingerprint = "SHA256:" + String(repeating: "B", count: 43)
         try catalog.update(draft, replacing: saved)
         let updated = try #require(catalog.hosts.first)
