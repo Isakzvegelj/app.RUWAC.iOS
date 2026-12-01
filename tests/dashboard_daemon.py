@@ -71,10 +71,13 @@ def verify(binary, directory, frontend, picker):
             protocol = ROOT / "RUWAC/Protocol"
             sources = [ROOT / "tests/swift_dashboard/main.swift", protocol / "RuwacClient.swift",
                        protocol / "TerminalInput.swift", protocol / "DashboardJob.swift"]
-            flags = []
-            if picker:
-                sources.extend([protocol / "ThreadPicker.swift", protocol / "ThreadProvider.swift"])
-                flags = ["-D", "DASHBOARD_PICKER"]
+            for name in ("ThreadProvider.swift", "ThreadPicker.swift", "PaneImage.swift", "OutputEvents.swift"):
+                source = protocol / name
+                if source.is_file():
+                    sources.append(source)
+            if (protocol / "PaneImage.swift").exists():
+                sources.append(ROOT / "RUWAC/Hosts/SavedHost.swift")
+            flags = ["-D", "DASHBOARD_PICKER"] if picker else []
             subprocess.run([frontend, "-interpret", "-swift-version", "6", "-module-cache-path", directory / "modules",
                             *flags, *sources, "--", binary, socket, trigger], env={**os.environ, **environment}, check=True, timeout=60)
             print("Swift dashboard rows matched live jobs and a stale row was refused after a same-PID foreground change.")
