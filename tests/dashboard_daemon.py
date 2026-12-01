@@ -25,9 +25,12 @@ def verify(binary, directory, frontend, picker):
 
     if picker:
         environment["PATH"] = str(directory) + os.pathsep + os.defpath
+        processes = directory / "processes"
+        processes.mkdir()
         for provider in ("codex", "claude"):
+            (processes / provider).symlink_to("/bin/sleep")
             fixture = directory / provider
-            fixture.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/' + provider + '.args"\nread -r line\n')
+            fixture.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/' + provider + '.args"\nexec "$HOME/processes/' + provider + '" 60\n')
             fixture.chmod(0o700)
 
     def request(method, params):
