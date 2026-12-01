@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.2.14i3 - 2026-12-01 - ios
+- Require import review when a saved host changes to a byte-distinct RUWAC socket. Clear that host’s SSH pin after approval.
+- Preserve saved Claude and Codex thread metadata across scan boundaries and tolerate a missing Codex title index.
+- Add signed IPA verification and isolated SSH and Linux PTY regression checks.
+
 - Added Codex and Claude saved-thread search and explicit resume to a separate terminal over pinned SSH.
 
 - Added confirmed terminal text and Enter, foreground auto-refresh, and reconnect with the draft preserved for saved hosts.
