@@ -205,12 +205,7 @@ before recording SSH fixture qualification. Run from the repository root.
 python3 ops/verify_fixture_results.py --iphone phone.xcresult --ipad tablet.xcresult
 ```
 
-The check requires successful results for all seven synthetic SSH fixture
-cases on each device family. A skipped suite, a filtered-out mandatory case,
-or a bundle from the wrong family fails the check. Real-daemon interoperability
-and physical-device operation require separate evidence.
-
-The result verifier requires an individual pass on each device for every declared case in SavedSSHTransportTests and SSHDiscoveryNavigationTests in the checkout being qualified. Run the verifier from that checkout so new cockpit cases enter the required set.
+Run the verifier from the checkout being qualified. Each device family must report one pass for each case declared in SavedSSHTransportTests and SSHDiscoveryNavigationTests. A skipped case, a missing pass, or a bundle from the wrong family fails the check. Real-daemon interoperability and physical-device operation require separate evidence.
 
 On an assigned Mac with Xcode, XcodeGen, and the Python SSH fixture dependencies installed, run both simulator lanes from the reviewed Git commit. Provide the UDIDs of an available iPhone and iPad and a new private evidence directory.
 
