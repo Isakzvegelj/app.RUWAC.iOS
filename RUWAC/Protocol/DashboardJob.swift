@@ -6,6 +6,8 @@ struct DashboardJob: Decodable, Identifiable {
     let session: String
     let sessionName: String
     let windowName: String
+    let pid: Int?
+    let started: UInt64?
     let ended: Bool
     let command: String?
     let foreground: TerminalJob.Foreground?
@@ -27,6 +29,16 @@ struct DashboardJob: Decodable, Identifiable {
             && session.wholeMatch(of: /session_[0-9a-fA-F]{32}/) != nil
     }
 
+    func verifySelection(_ current: TerminalJob) throws {
+        guard session == current.session, window == current.window, pane == current.pane,
+              ended == current.ended, pid == nil || pid == current.pid,
+              started == nil || started == current.started else { throw DashboardError.selectionChanged }
+        if let foreground {
+            guard let fresh = current.foreground, foreground == fresh,
+                  foreground.command.utf8.elementsEqual(fresh.command.utf8) else { throw DashboardError.selectionChanged }
+        }
+    }
+
     func matches(_ search: String) -> Bool {
         search.isEmpty || [provider ?? "", processName, windowName, sessionName, pane].contains {
             $0.localizedCaseInsensitiveContains(search)
@@ -34,7 +46,8 @@ struct DashboardJob: Decodable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case pane, window, session, command, foreground
+        case pane, window, session, command, foreground, pid
+        case started = "started_ms"
         case windowName = "window_name"
         case sessionName = "session_name"
         case ended = "pane_ended"
@@ -59,9 +72,11 @@ struct DashboardPage: Decodable {
 enum DashboardError: LocalizedError, Equatable {
     case inventoryChanged
     case capacityExceeded
+    case selectionChanged
 
     var errorDescription: String? {
         switch self {
+        case .selectionChanged: "This dashboard row changed. Return to Agents and Panes and refresh before opening it."
         case .inventoryChanged: "The pane inventory changed during both reads. Refresh the dashboard."
         case .capacityExceeded: "This dashboard supports up to \(DashboardPage.capacity) panes. Open a session to browse its panes."
         }

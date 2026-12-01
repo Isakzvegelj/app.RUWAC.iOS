@@ -53,6 +53,21 @@ struct RuwacProtocolTests {
         #expect(rows.map(\.sessionName) == ["Replacement"])
     }
 
+    @Test func dashboardSelectionUsesTheListedRootAndForegroundIdentity() throws {
+        let row = DashboardJob(pane: "p", window: "w", session: "s", sessionName: "Station", windowName: "Build",
+                               pid: 40, started: 1, ended: false, command: nil, foreground: .init(pid: 41, command: "agent-é"))
+        func job(pane: String = "p", pid: Int = 40, started: UInt64 = 1, foreground: Int = 41,
+                 command: String = "agent-é") -> TerminalJob {
+            TerminalJob(session: "s", window: "w", pane: pane, pid: pid, started: started, phase: "running",
+                        ended: false, foreground: .init(pid: foreground, command: command))
+        }
+        try row.verifySelection(job())
+        for replacement in [job(pane: "other"), job(pid: 42), job(started: 2), job(foreground: 42),
+                            job(command: "agent-e\u{301}")] {
+            #expect(throws: DashboardError.selectionChanged) { try row.verifySelection(replacement) }
+        }
+    }
+
     @Test func dashboardExplainsWhenInventoryExceedsCapacity() async {
         let client = RuwacClient(transport: ReplyStub { _ in
             #"{"version":0,"id":"REQUEST","result":{"jobs":[],"total":129,"offset":0,"membership":"large"}}"#

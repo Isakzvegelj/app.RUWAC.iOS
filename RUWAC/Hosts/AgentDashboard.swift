@@ -33,7 +33,8 @@ struct AgentDashboard: View {
                     NavigationLink {
                         SavedPaneOutputView(host: host, session: RuwacSession(id: job.session, name: job.sessionName),
                                             terminal: TerminalSelection(pane: RuwacPane(id: job.pane, window: job.window,
-                                                                                      ended: job.ended), title: name))
+                                                                                      ended: job.ended), title: name),
+                                            dashboardSelection: job)
                     } label: {
                         VStack(alignment: .leading) {
                             Text(verbatim: name)
