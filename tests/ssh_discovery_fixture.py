@@ -105,11 +105,11 @@ class Fixture(paramiko.ServerInterface):
 
 class Terminal:
     def __init__(self):
+        self.images = {}
         self.lock = threading.Lock()
         self.captures = {}
         self.jobs = {}
         self.entered = {}
-        self.images = {}
 
     def request(self, method, params, username, operation):
         with self.lock:
@@ -144,14 +144,16 @@ class Terminal:
         with self.lock:
             self.images[username] = self.images.get(username, 0) + 1
 
+    def image_count(self, username):
+        with self.lock:
+            return self.images.get(username, 0)
+
     def capture(self, username):
         with self.lock:
             count = self.captures.get(username, 0) + 1
             self.captures[username] = count
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
-            if username in IMAGE_USERS:
-                return str(self.images.get(username, 0))
             return f"SSH running pane output\nLive tick {count}\nEnter receipts {self.entered.get(username, 0)}"
 
 
@@ -213,7 +215,9 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             return reply, 1
         ended = pane == ENDED_PANE
         text = "SSH saved pane output" if ended else "SSH running pane output"
-        if pane == RUNNING_PANE and username in INTERACTIVE | IMAGE_USERS:
+        if pane == RUNNING_PANE and username in IMAGE_USERS:
+            text = str(terminal.image_count(username))
+        if pane == RUNNING_PANE and username in INTERACTIVE:
             text = terminal.capture(username)
         format = params.get("format", "plain")
         if format == "ansi":
