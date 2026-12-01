@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
 
 
-IMAGE_USERS = {"image-receipt", "image-bad-receipt"}
+IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt"}
 IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
 IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
@@ -108,6 +108,7 @@ class Terminal:
         self.captures = {}
         self.jobs = {}
         self.entered = {}
+        self.images = {}
 
     def request(self, method, params, username, operation):
         with self.lock:
@@ -138,18 +139,24 @@ class Terminal:
                 self.entered[username] = self.entered.get(username, 0) + 1
             return {"queued": True}
 
+    def receive_image(self, username):
+        with self.lock:
+            self.images[username] = self.images.get(username, 0) + 1
+
     def capture(self, username):
         with self.lock:
             count = self.captures.get(username, 0) + 1
             self.captures[username] = count
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
+            if username in IMAGE_USERS:
+                return str(self.images.get(username, 0))
             return f"SSH running pane output\nLive tick {count}\nEnter receipts {self.entered.get(username, 0)}"
 
 
 def discovery_reply(query, username, audit, terminal, threads=None):
     method, params = query["method"], query["params"]
-    if username in IMAGE_USERS:
+    if username in IMAGE_USERS and method != "pane.capture":
         assert query["version"] == 0
         if method == "schema":
             assert params == {}
@@ -205,7 +212,7 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             return reply, 1
         ended = pane == ENDED_PANE
         text = "SSH saved pane output" if ended else "SSH running pane output"
-        if pane == RUNNING_PANE and username in INTERACTIVE:
+        if pane == RUNNING_PANE and username in INTERACTIVE | IMAGE_USERS:
             text = terminal.capture(username)
         format = params.get("format", "plain")
         if format == "ansi":
@@ -259,6 +266,9 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
             assert header["bytes"] == len(png) and (header["width"], header["height"]) == (1, 1)
             assert header["pane"] == RUNNING_PANE and header["foreground_pid"] == 901
             assert header["directory"] == IMAGE_DIRECTORY
+            terminal.receive_image(fixture.username)
+            if fixture.username == "image-lost-receipt":
+                raise EOFError("simulated lost image receipt after accepting PNG")
             receipt = {key: header[key] for key in ("pane", "sha256", "bytes", "width", "height")}
             receipt.update(path=IMAGE_DIRECTORY + "/" + "a" * 32 + ".png", adapter="codex", queued=True,
                            draft_attachment_observed=True, consumed=False, submitted=False, file_mode=0o600,
