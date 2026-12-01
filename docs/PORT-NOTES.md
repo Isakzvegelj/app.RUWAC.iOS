@@ -14,6 +14,24 @@ define the wire behavior. The protocol change review below uses Linux 0.4.81 as
 its comparison baseline. The reference versions are independent of the iOS
 release version.
 
+## Linux SSH transport regression
+
+From the checkout root, run the protocol, terminal-output and SSH transport suites with Swift 6.2 or
+later, Python 3 and the fixture's Paramiko 4.0.0 dependency available.
+
+```sh
+python3 tests/check_linux_ssh.py
+```
+
+The runner uses the repository's package revisions and caches build products
+under `.artifacts/linux-ssh`. It starts the loopback SSH fixture with fresh
+credentials, runs `RuwacProtocolTests`, `TerminalOutputTests` and
+`SavedSSHTransportTests`, verifies the results and stops the fixture. The generated Ed25519 key exercises SSH public-key
+authentication. Apple Keychain behavior and the iPhone and iPad UI require separate
+verification on Apple platforms.
+
+Pass `--live-daemon /path/to/ruwac` to `tests/check_linux_ssh.py` on Linux to also qualify an actual daemon. The runner creates two disposable PTYs in the checkout, then uses the production Swift SSH transport to read both through independently authenticated connections. It verifies the session, window, pane, process ID, start time and visible marker across reconnect. The SSH fixture accepts only inventory, job lookup and bounded capture for the live account.
+
 ## Parity and ownership
 
 | Workflow | Current SwiftUI behavior | Remaining parity |

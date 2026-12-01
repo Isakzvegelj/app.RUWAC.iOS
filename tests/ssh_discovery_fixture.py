@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback SSH responder. It runs only the bundled helper against synthetic indexes and a fake CLI."""
+"""Loopback SSH responder. An optional private daemon supplies read-only PTY observations."""
 
 import argparse
 import base64
@@ -19,6 +19,9 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from thread_daemon_fixture import ThreadFixture
+from live_ssh_pty import read_pty_request
+
+LIVE_PTY = None
 
 
 USERNAME = "fixture"
@@ -67,6 +70,8 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         allowed = username in {USERNAME, "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        if username == "live-pty":
+            allowed = LIVE_PTY is not None
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
@@ -140,6 +145,10 @@ class Terminal:
 
 
 def discovery_reply(query, username, audit, terminal, threads=None):
+    if username == "live-pty":
+        if LIVE_PTY is None:
+            raise ValueError("The live PTY lane is disabled")
+        return read_pty_request(*LIVE_PTY, query)
     method, params = query["method"], query["params"]
     operation = query.get("idempotency_key")
     if threads is not None and method in {"window.list", "pane.list", "pane.capture", "job.query"}:
@@ -249,7 +258,11 @@ def serve(client, host_key, password, authorized_key, audit, terminal, thread_fi
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path, help="Private empty output directory for the fixture manifest and audit")
+    parser.add_argument("--live-pty", nargs=2, type=Path, metavar=("BINARY", "SOCKET"),
+                        help="Read session and pane state from the assigned disposable daemon")
     args = parser.parse_args()
+    global LIVE_PTY
+    LIVE_PTY = args.live_pty
     os.umask(0o077)
     args.state.mkdir(mode=0o700, parents=True, exist_ok=False)
 

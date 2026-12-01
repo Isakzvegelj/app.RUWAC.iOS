@@ -28,6 +28,37 @@ final class SavedSSHTransportTests: XCTestCase {
         }
     }
 
+    func testFirstUseAndChangedHostKeyBeforeAuthentication() async throws {
+        let fixture = try Fixture.read()
+        var host = fixture.host(username: "pin-probe")
+        host.fingerprint = ""
+        let observed = try await SavedSSHTransport.fingerprint(for: host)
+        XCTAssertEqual(observed, fixture.fingerprint)
+
+        let key = try XCTUnwrap(Data(base64Encoded: fixture.clientSeed))
+        let device = try SSHCredential.phoneKey(.init(ed25519Key: .init(rawRepresentation: key)))
+        let credentials: [(String, SSHCredential)] = [
+            ("pin-password", .password(fixture.password)), ("pin-device-key", device)
+        ]
+        for (username, credential) in credentials {
+            host.username = username
+            host.fingerprint = "SHA256:" + String(repeating: "A", count: 43)
+            let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+            do {
+                _ = try await client.sessions()
+                XCTFail("Session discovery accepted a changed host key")
+            } catch let error as SavedSSHError {
+                XCTAssertEqual(error, .changedFingerprint)
+            }
+        }
+
+        host = fixture.host()
+        host.fingerprint = observed + "="
+        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: .password(fixture.password)))
+        let sessions = try await client.sessions()
+        XCTAssertEqual(sessions.map(\.name), ["SSH fixture session"])
+    }
+
     func testWindowAndPaneInventoryAgainstLoopbackSSH() async throws {
         let fixture = try Fixture.read()
         let client = RuwacClient(transport: SavedSSHTransport(host: fixture.host(), credential: .password(fixture.password)))
