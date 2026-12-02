@@ -492,21 +492,26 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     private func openSavedHost(fixture: Fixture, fingerprint: String, username: String,
                                dictationTranscript: String? = nil, secondHost: Bool = false,
                                attachment: String? = nil) throws -> XCUIApplication {
+        let catalog = UUID().uuidString
+        let scope = catalog.replacingOccurrences(of: "-", with: "").lowercased()
+        func account(_ username: String) -> String {
+            fixture.authenticationScopes == true ? username + "@" + scope : username
+        }
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
-            "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
+            "username": account(username), "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
             "socket": fixture.catalogSocket ?? "/fixture/socket path",
         ]
         var hosts = [host]
         if secondHost {
             var other = host
             other["id"] = "second-fixture"
-            other["username"] = "fixture"
+            other["username"] = account("fixture")
             hosts.append(other)
         }
         let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": hosts])
         let app = XCUIApplication()
-        app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
+        app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = catalog
         app.launchEnvironment["RUWAC_UI_TEST_DICTATION_TRANSCRIPT"] = dictationTranscript
         app.launchEnvironment["RUWAC_UI_TEST_ATTACHMENT"] = attachment
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
@@ -623,6 +628,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let port: Int
         let fingerprint: String
         let password: String
+        let authenticationScopes: Bool?
 
         static func read() throws -> Self {
             guard let raw = ProcessInfo.processInfo.environment["RUWAC_SSH_FIXTURE"] else {

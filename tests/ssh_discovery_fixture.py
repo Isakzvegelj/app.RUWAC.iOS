@@ -109,15 +109,35 @@ DASHBOARD_USERS = {"dashboard-live", "dashboard-tabs", "dashboard-replaced", "da
 INTERACTIVE.update(DASHBOARD_USERS)
 
 
+class FixtureRuns:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.runs = {}
+
+    def state(self, username, run_id):
+        identity = (username, run_id)
+        with self.lock:
+            if identity not in self.runs:
+                thread_fixture = None
+                if username in {"threads", "threads-ui", "threads-loss"}:
+                    directory = self.path / run_id if run_id else self.path
+                    thread_fixture = ThreadFixture(directory / username)
+                self.runs[identity] = Terminal(), thread_fixture
+            return self.runs[identity]
+
+
 class Fixture(paramiko.ServerInterface):
-    def __init__(self, password, authorized_key, audit, thread_fixtures, key_home):
+    def __init__(self, password, authorized_key, audit, runs, key_home):
+        self.runs = runs
+        self.terminal = None
+        self.thread_fixture = None
         self.image_command = None
         self.password = password
         self.authorized_key = authorized_key
         self.key_home = key_home
         self.audit = audit
         self.username = ""
-        self.thread_fixtures = thread_fixtures
         self.commands = {}
         self.command_ready = threading.Condition()
         self.connection_id = str(uuid.uuid4())
@@ -125,7 +145,15 @@ class Fixture(paramiko.ServerInterface):
     def get_allowed_auths(self, username):
         return "password,publickey"
 
+    def bind(self, username, run_id):
+        self.terminal, self.thread_fixture = self.runs.state(username, run_id)
+        self.username = username
+
     def check_auth_password(self, username, password):
+        username, separator, run_id = username.partition("@")
+        if separator and not re.fullmatch(r"[a-fA-F0-9]{32}", run_id):
+            self.audit("password", username=username, accepted=False)
+            return paramiko.AUTH_FAILED
         allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch"} | INTERACTIVE | IMAGE_USERS
         if username == PHONE_KEY_ACCOUNT:
             allowed = self.key_home is not None
@@ -136,7 +164,7 @@ class Fixture(paramiko.ServerInterface):
         accepted = allowed and hmac.compare_digest(password.encode(), self.password.encode())
         self.audit("password", username=username, accepted=accepted)
         if accepted:
-            self.username = username
+            self.bind(username, run_id.lower())
         return paramiko.AUTH_SUCCESSFUL if accepted else paramiko.AUTH_FAILED
 
     def check_auth_publickey(self, username, key):
@@ -149,7 +177,7 @@ class Fixture(paramiko.ServerInterface):
             )
         self.audit("publickey", username=username, accepted=accepted)
         if accepted:
-            self.username = username
+            self.bind(username, "")
         return paramiko.AUTH_SUCCESSFUL if accepted else paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, channel_id):
@@ -160,7 +188,7 @@ class Fixture(paramiko.ServerInterface):
         image_command = None
         if self.username in IMAGE_USERS and command in {IMAGE_ROUTE, IMAGE_STAGE, COMMAND.removesuffix(b"request") + b"image-receive"}:
             image_command = command
-        thread_fixture = self.thread_fixtures.get(self.username)
+        thread_fixture = self.thread_fixture
         is_thread_command = thread_fixture is not None and command == thread_fixture.command
         event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
         key_command = command if self.username == PHONE_KEY_ACCOUNT and command in {PHONE_KEY_ENROLL, PHONE_KEY_VERIFY} else None
@@ -409,7 +437,8 @@ def discovery_reply(query, username, audit, terminal, threads=None):
     return reply, 0
 
 
-def serve_channel(channel, fixture, audit, terminal):
+def serve_channel(channel, fixture, audit):
+    terminal = fixture.terminal
     try:
         with channel:
             with fixture.command_ready:
@@ -476,7 +505,7 @@ def serve_channel(channel, fixture, audit, terminal):
                 channel.sendall(output + b"\n")
                 channel.send_exit_status(status)
                 return
-            threads = fixture.thread_fixtures.get(fixture.username)
+            threads = fixture.thread_fixture
             if is_route_probe:
                 assert not body
                 channel.sendall(SOCKET.encode() + bytes(1) + b"\n")
@@ -509,17 +538,17 @@ def serve_channel(channel, fixture, audit, terminal):
         audit("invalid_request")
 
 
-def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures, key_home):
+def serve(client, host_key, password, authorized_key, audit, runs, key_home):
     transport = paramiko.Transport(client)
     try:
         transport.add_server_key(host_key)
-        fixture = Fixture(password, authorized_key, audit, thread_fixtures, key_home)
+        fixture = Fixture(password, authorized_key, audit, runs, key_home)
         transport.start_server(server=fixture)
         while transport.is_active():
             channel = transport.accept(1)
             if channel is None:
                 continue
-            threading.Thread(target=serve_channel, args=(channel, fixture, audit, terminal),
+            threading.Thread(target=serve_channel, args=(channel, fixture, audit),
                              daemon=True).start()
     except (EOFError, OSError, paramiko.SSHException):
         # Probes and refused host keys intentionally close before opening a channel.
@@ -561,10 +590,9 @@ def main():
     password = secrets.token_hex(12)
     fingerprint = base64.b64encode(hashlib.sha256(host_key.asbytes()).digest()).decode().rstrip("=")
     log_lock = threading.Lock()
-    terminal = Terminal()
+    runs = FixtureRuns(args.state)
     key_home = args.state / "phone-key-account"
     key_home.mkdir(mode=0o700)
-    thread_fixtures = {name: ThreadFixture(args.state / name) for name in ("threads", "threads-ui", "threads-loss")}
 
     def audit(event, **details):
         with log_lock, (args.state / "audit.jsonl").open("a") as handle:
@@ -578,6 +606,7 @@ def main():
             "fingerprint": "SHA256:" + fingerprint,
             "password": password,
             "clientSeed": base64.b64encode(client_seed).decode(),
+            "authenticationScopes": True,
         }
         pending = args.state / "manifest.tmp"
         pending.write_text(json.dumps(manifest))
@@ -585,7 +614,7 @@ def main():
         while True:
             client, _ = listener.accept()
             threading.Thread(
-                target=serve, args=(client, host_key, password, authorized_key, audit, terminal, thread_fixtures, key_home), daemon=True
+                target=serve, args=(client, host_key, password, authorized_key, audit, runs, key_home), daemon=True
             ).start()
 
 

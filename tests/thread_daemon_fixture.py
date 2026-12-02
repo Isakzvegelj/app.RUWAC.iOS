@@ -10,6 +10,7 @@ from contextlib import closing
 import subprocess
 import sys
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 
