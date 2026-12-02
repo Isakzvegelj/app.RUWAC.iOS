@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.15i5 - 2026-12-02 - ios
+- Make host switches reliable after closing the chooser. Add configurable terminal key confirmations, device key enrollment, opt-in SSH passwords in Keychain, and reviewable feedback.
+
 ## v0.2.15i4 - 2026-12-02 - ios
 - Keep independent saved-host workspaces and drafts, browse searchable agents, open reviewed provider pickers, and attach reviewed PNGs to a provider draft.
 
