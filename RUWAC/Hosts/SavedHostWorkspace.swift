@@ -36,9 +36,14 @@ struct ConnectionTabActions: Sendable {
 }
 
 struct ConnectionTabsMenu: View {
+    private enum Choice {
+        case open(String), close
+    }
+
     let actions: ConnectionTabActions?
     var beforeOpen: () -> Void = {}
     @State private var choosing = false
+    @State private var selectedChoice: Choice?
 
     var body: some View {
         if let actions {
@@ -46,19 +51,22 @@ struct ConnectionTabsMenu: View {
                 beforeOpen()
                 choosing = true
             }
-            .sheet(isPresented: $choosing) {
+            .sheet(isPresented: $choosing, onDismiss: { applyChoice(actions) }) {
                 NavigationStack {
                     List {
                         ForEach(actions.choices) { host in
-                            Button(host.title) {
-                                choosing = false
-                                actions.select(host.id)
+                            Button {
+                                choose(.open(host.id))
+                            } label: {
+                                Text(host.title)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("open-host-" + host.id)
                         }
                         Button("Close Current Tab", systemImage: "xmark", role: .destructive) {
-                            choosing = false
-                            actions.close()
+                            choose(.close)
                         }
                     }
                     .navigationTitle("Connection Tabs")
@@ -70,6 +78,21 @@ struct ConnectionTabsMenu: View {
                     }
                 }
             }
+        }
+    }
+
+    private func choose(_ choice: Choice) {
+        selectedChoice = choice
+        choosing = false
+    }
+
+    private func applyChoice(_ actions: ConnectionTabActions) {
+        let choice = selectedChoice
+        selectedChoice = nil
+        switch choice {
+        case .open(let id): actions.select(id)
+        case .close: actions.close()
+        case nil: break
         }
     }
 }
