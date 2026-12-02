@@ -2,6 +2,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+@MainActor
 private struct SupportSummary {
     private static let bundle = Bundle.main
     private static func version(_ key: String) -> String {
@@ -29,7 +30,9 @@ struct SupportView: View {
                     LabeledContent("Version", value: details.version)
                     LabeledContent("Build", value: details.build)
                     Text("Open Linux RUWAC sessions over verified SSH.")
-                    Link("Release Notes", destination: URL(string: "https://github.com/w3fans/app.RUWAC.iOS/releases")!)
+                    if let releases = URL(string: "https://github.com/w3fans/app.RUWAC.iOS/releases") {
+                        Link("Release Notes", destination: releases)
+                    }
                 }
                 Section("Diagnostics") {
                     Text(verbatim: details.diagnostics)
