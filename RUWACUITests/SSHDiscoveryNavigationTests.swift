@@ -218,6 +218,42 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalKeySettingsSkipEnterReviewAndPreserveDraftReview() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "key-confirmation")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+
+        let output = app.staticTexts["snapshot-output"]
+        try tapWhenReady(app.buttons["Keys"])
+        try tapWhenReady(app.buttons["Terminal Key Confirmations"])
+        let settings = app.navigationBars["Terminal Key Confirmations"]
+        let enterSetting = app.switches["Confirm Enter"]
+        XCTAssertTrue(enterSetting.waitForExistence(timeout: 12))
+        let control = enterSetting.switches.firstMatch
+        if control.exists { try tapWhenReady(control) } else { try tapWhenReady(enterSetting) }
+        try tapWhenReady(settings.buttons["Done"])
+
+        try tapWhenReady(app.buttons["Enter"])
+        XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
+        XCTAssertFalse(app.buttons["Send Enter"].exists)
+
+        try tapWhenReady(app.buttons["Keys"])
+        try tapWhenReady(app.buttons["Terminal Key Confirmations"])
+        if control.exists { try tapWhenReady(control) } else { try tapWhenReady(enterSetting) }
+        try tapWhenReady(settings.buttons["Done"])
+
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("review this draft")
+        try tapWhenReady(app.buttons["Send to terminal"])
+        XCTAssertTrue(app.buttons["Paste and Send Enter"].waitForExistence(timeout: 8))
+        XCTAssertTrue(output.label.contains("Paste receipts 0"))
+    }
+
+    @MainActor
     func testConfirmedInputLiveOutputAndReconnectPreserveTheDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "reconnect")

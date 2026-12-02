@@ -161,7 +161,7 @@ class Fixture(paramiko.ServerInterface):
         return accepted
 
 
-INTERACTIVE.update({"changed-after-paste", "lost-enter"})
+INTERACTIVE.update({"changed-after-paste", "lost-enter", "key-confirmation"})
 
 
 class Terminal:
