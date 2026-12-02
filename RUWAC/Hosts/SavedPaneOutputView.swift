@@ -97,6 +97,8 @@ private struct SavedTerminalPaneView: View {
     @State private var checkedOutputAvailable = false
     @State private var proposed: ProposedInput?
     @State private var confirming = false
+    @State private var showingKeyPreferences = false
+    @AppStorage(TerminalKeyPreferences.storageKey) private var confirmedKeys = TerminalKeyPreferences.defaults
     @State private var pending: PendingInput?
     @State private var revision = 0
 
@@ -215,6 +217,9 @@ private struct SavedTerminalPaneView: View {
             SSHPasswordSheet(login: host.login) { connect(.init(host: host, credential: .password($0))) }
         }
         .sheet(isPresented: $showingSessions) { sessionsPicker }
+        .sheet(isPresented: $showingKeyPreferences) {
+            NavigationStack { TerminalKeyPreferences() }
+        }
         .sheet(isPresented: $showingAttachment) {
             if let route = memory.observedHost, !route.socket.isEmpty, let job, let transport {
                 NavigationStack {
@@ -364,7 +369,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var confirmationTitle: String {
-        if case .key(let key) = proposed?.input { return "Send \(key.rawValue)" }
+        if case .key(let key) = proposed?.input { return "Send \(key.label)" }
         if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
         return "Paste and Send Enter"
     }
@@ -422,12 +427,24 @@ private struct SavedTerminalPaneView: View {
                             .disabled(!inputEnabled || memory.observedHost?.socket.isEmpty != false)
                         Menu("Keys") {
                             Button("Paste without Enter") { propose(.text(memory.draft, sendEnter: false)) }
-                                .disabled(TerminalInput.bracketed(memory.draft) == nil)
-                            ForEach(TerminalKey.allCases.filter { $0 != .enter }) { key in
-                                Button(key.rawValue) { propose(.key(key)) }
+                                .disabled(!inputEnabled || TerminalInput.bracketed(memory.draft) == nil)
+                            Section("Terminal keys") {
+                                ForEach(TerminalKey.allCases.filter { $0 != .enter && ($0 != .ctrlS || isClaude) }) { key in
+                                    Button(key == .help ? "? · Agent help" : key.label) { propose(.key(key)) }
+                                        .disabled(!inputEnabled)
+                                }
                             }
+                            if isClaude || agentName?.contains("codex") == true {
+                                Section(isClaude ? "Claude Code commands" : "Codex commands") {
+                                    ForEach(isClaude ? ["/status", "/usage", "/model", "/effort"] : ["/status", "/model"],
+                                            id: \.self) { command in
+                                        Button(command) { propose(.text(command)) }
+                                            .disabled(!inputEnabled)
+                                    }
+                                }
+                            }
+                            Button("Terminal Key Confirmations") { showingKeyPreferences = true }
                         }
-                        .disabled(!inputEnabled)
                         if pending != nil { ProgressView() }
                     }
                 }
@@ -545,10 +562,17 @@ private struct SavedTerminalPaneView: View {
         }
     }
 
+    private var agentName: String? { job?.foreground?.command.lowercased() }
+    private var isClaude: Bool { agentName?.contains("claude") == true }
+
     private func propose(_ input: TerminalInput) {
         guard inputEnabled, let job else { return }
         proposed = ProposedInput(input: input, target: job)
-        confirming = true
+        if case .key(let key) = input, !TerminalKeyPreferences.keys(in: confirmedKeys).contains(key) {
+            confirmSend()
+        } else {
+            confirming = true
+        }
     }
 
     private func confirmSend() {

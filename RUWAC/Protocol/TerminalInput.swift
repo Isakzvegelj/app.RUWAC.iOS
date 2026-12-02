@@ -95,6 +95,18 @@ enum TerminalKey: String, CaseIterable, Identifiable, Sendable {
     case left = "Left"
     case right = "Right"
     case shiftLeft = "Shift+Left"
+    case n = "n"
+    case help = "?"
+    case ctrlC = "CtrlC"
+    case ctrlS = "CtrlS"
+
+    var label: String {
+        switch self {
+        case .ctrlC: "Ctrl+C"
+        case .ctrlS: "Ctrl+S"
+        default: rawValue
+        }
+    }
 
     var id: String { rawValue }
 
@@ -103,6 +115,8 @@ enum TerminalKey: String, CaseIterable, Identifiable, Sendable {
         case .left: "\u{1B}[D"
         case .right: "\u{1B}[C"
         case .shiftLeft: "\u{1B}[1;2D"
+        case .ctrlS: "\u{13}"
+        case .n, .help: rawValue
         default: nil
         }
     }

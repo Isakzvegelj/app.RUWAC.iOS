@@ -213,12 +213,12 @@ class Terminal:
                     assert text.startswith("\x1b[200~") and text.endswith("\x1b[201~")
                     self.pasted[username] = self.pasted.get(username, 0) + 1
                 else:
-                    assert match[2] == "key" and text in {"\x1b[D", "\x1b[C", "\x1b[1;2D"}
+                    assert match[2] == "key" and text in {"\x1b[D", "\x1b[C", "\x1b[1;2D", "\x13", "n", "?"}
                 if username == "lost-paste":
                     raise EOFError("simulated lost reply after accepting paste")
                 return {"queued_bytes": len(text.encode())}
             assert method == "pane.sendKey" and match[2] in {"enter", "key"}
-            assert set(params) == {"pane", "key"} and params["key"] in {"Enter", "Tab", "Escape", "Up", "Down"}
+            assert set(params) == {"pane", "key"} and params["key"] in {"Enter", "Tab", "Escape", "Up", "Down", "CtrlC"}
             if params["key"] == "Enter":
                 self.entered[username] = self.entered.get(username, 0) + 1
                 if username == "lost-enter":
