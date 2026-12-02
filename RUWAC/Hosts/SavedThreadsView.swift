@@ -265,7 +265,7 @@ struct SavedThreadsView: View {
             let page = try await client.search(provider: operation.provider, query: operation.query,
                                                offset: operation.offset, includeInternal: operation.showInternal)
             try Task.checkCancellation()
-            guard lookup?.id == operation.id else { return }
+            guard lookup?.id == operation.id, currentFilter == operation.filter else { return }
             access.remember(transport)
             let existing = Set(rows.map(\.id))
             let loaded = SavedThreadCache.Page(rows: rows + page.threads.filter { !existing.contains($0.id) },

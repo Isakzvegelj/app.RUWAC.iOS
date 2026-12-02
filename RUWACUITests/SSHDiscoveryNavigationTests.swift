@@ -393,6 +393,22 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchingProvidersReusesRecentThreadResults() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "threads-ui")
+        try tapWhenReady(app.buttons["Saved Threads"])
+        try signIn(app, password: fixture.password)
+        let codex = app.buttons["saved-thread-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]
+        let claude = app.buttons["saved-thread-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Claude"])
+        XCTAssertTrue(claude.waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Codex"])
+        XCTAssertTrue(codex.waitForExistence(timeout: 12))
+        XCTAssertFalse(claude.exists)
+    }
+
+    @MainActor
     func testSavedThreadSearchAndResumeKeepTheOriginalTerminalDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "threads-ui")
