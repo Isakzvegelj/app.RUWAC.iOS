@@ -11,12 +11,14 @@ struct HostsView: View {
         case add
         case edit(SavedHost)
         case review(HostImportReview)
+        case support
 
         var id: String {
             switch self {
             case .add: "add"
             case .edit(let host): "edit-\(host.id)"
             case .review(let review): review.id.uuidString
+            case .support: "support"
             }
         }
     }
@@ -68,6 +70,9 @@ struct HostsView: View {
             }
             .navigationTitle("Hosts")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("About and Support", systemImage: "info.circle") { sheet = .support }
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("Import JSON", systemImage: "square.and.arrow.down", action: chooseFile)
                         .disabled(readingFile || catalog.loadIssue != nil)
@@ -127,6 +132,8 @@ struct HostsView: View {
                 HostEditorView(save: catalog.add)
             case .edit(let host):
                 HostEditorView(original: host) { try catalog.update($0, replacing: host) }
+            case .support:
+                SupportView()
             case .review(let review):
                 HostImportReviewView(plan: review.plan) { approved in
                     try catalog.commit(review, approveCorrections: approved)
