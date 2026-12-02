@@ -82,7 +82,7 @@ private struct FeedbackView: View {
                         if value.count > 4_000 { message = String(value.prefix(4_000)) }
                     }
             }
-            Section("Review attachments") {
+            Section {
                 Toggle("Include diagnostics", isOn: $includesDiagnostics)
                 if includesDiagnostics {
                     Text(verbatim: diagnostics).font(.footnote.monospaced()).textSelection(.enabled)
@@ -94,6 +94,8 @@ private struct FeedbackView: View {
                         .accessibilityLabel("Feedback screenshot preview")
                     Button("Remove Screenshot", role: .destructive) { self.screenshot = nil }
                 }
+            } header: {
+                Text("Review attachments")
             } footer: {
                 Text("Review the screenshot for visible terminal output or private text before sharing.")
             }
