@@ -424,6 +424,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
                                     username: "interactive", secondHost: true)
         try tapWhenReady(app.buttons["Connection Tabs"])
         try tapWhenReady(app.buttons["open-host-second-fixture"])
+        let second = app.buttons["host-tab-second-fixture"]
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND selected == true"), object: second)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 12), .completed)
         let remove = app.buttons["remove-saved-host"]
         for _ in 0..<3 where !remove.isHittable {
             app.swipeUp()
