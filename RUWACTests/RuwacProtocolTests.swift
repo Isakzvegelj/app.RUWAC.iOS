@@ -3,6 +3,55 @@ import Testing
 @testable import RUWAC
 
 struct RuwacProtocolTests {
+    @Test func pngHandoffBindsTheExactBinaryPayloadAndReceipt() throws {
+        let source = try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
+        let image = PanePNG(bytes: source, sha256: "c3ec764cf81143674982800a03cd0d67764e37632c7de139da4a6e38be2e57a4", width: 1, height: 1)
+        let host = SavedHost(name: "Fixture", hostname: "node.example", username: "fixture")
+        let target = TerminalJob(session: "session_" + String(repeating: "1", count: 32),
+                                 window: "window_" + String(repeating: "2", count: 32),
+                                 pane: "pane_" + String(repeating: "3", count: 32),
+                                 pid: 40, started: 1, phase: "running", ended: false,
+                                 foreground: .init(pid: 123, command: "codex"))
+        let review = PaneImageReview(host: host, agent: .init(process: target, foregroundPID: 123, provider: .codex),
+                                     image: image)
+        let directory = "/tmp/ruwac-ios-1234567890"
+        let upload = try PaneImageUpload(review: review, directory: directory)
+        let frame = try upload.framed(with: image)
+        let headerSize = frame.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        let header = try #require(JSONSerialization.jsonObject(with: Data(frame.dropFirst(4).prefix(headerSize)))
+                                  as? [String: Any])
+        #expect(header["id"] as? String == upload.id)
+        #expect(header["foreground_pid"] as? Int == 123)
+        #expect(header["pane"] as? String == target.pane)
+        #expect(header["sha256"] as? String == image.sha256)
+        #expect(Data(frame.dropFirst(4 + headerSize)) == image.bytes)
+        #expect(throws: PaneImageError.staging) { try PaneImageUpload(review: review, directory: directory + "/..") }
+
+        let fields: [String: Any] = [
+            "pane": target.pane, "path": directory + "/" + String(repeating: "a", count: 32) + ".png",
+            "sha256": image.sha256, "bytes": image.bytes.count, "width": 1, "height": 1,
+            "file_mode": 0o600, "directory_mode": 0o700, "queued": true, "draft_attachment_observed": true,
+            "submitted": false, "consumed": false, "adapter": "codex",
+        ]
+        func receipt(_ values: [String: Any]) throws -> PaneImageReceipt {
+            try JSONDecoder().decode(PaneImageReceipt.self, from: JSONSerialization.data(withJSONObject: values))
+        }
+        try receipt(fields).verify(upload: upload, provider: .codex)
+        for (key, value) in [("sha256", "wrong"), ("path", "/tmp/other.png"), ("consumed", true),
+                             ("directory_mode", 0o755), ("width", 2), ("adapter", "claude")] as [(String, Any)] {
+            var different = fields
+            different[key] = value
+            let invalid = try receipt(different)
+            #expect(throws: WireError.invalidReply) { try invalid.verify(upload: upload, provider: .codex) }
+        }
+        var onlyQueued = fields
+        onlyQueued["draft_attachment_observed"] = false
+        let queued = try receipt(onlyQueued)
+        try queued.verify(upload: upload, provider: .codex)
+        #expect(!queued.observed)
+    }
+
     @Test func framingUsesBytesAndRejectsInvalidFrames() throws {
         let utf8 = Data("界".utf8)
         let frame = try ProtocolFrame.encode(utf8)

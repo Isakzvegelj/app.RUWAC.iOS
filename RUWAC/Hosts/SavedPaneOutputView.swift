@@ -8,6 +8,8 @@ final class SavedPaneMemory {
     var snapshot: PaneSnapshot?
     var identity: TerminalJob?
     var draft = ""
+    var selectedImage: PanePNG?
+    var attachingImage = false
     var colors = true
     var live = true
     var deliveryNotice: String?
@@ -86,6 +88,7 @@ private struct SavedTerminalPaneView: View {
     @FocusState private var drafting: Bool
     @State private var transport: SavedSSHTransport?
     @State private var job: TerminalJob?
+    @State private var showingAttachment = false
     @State private var passwordPrompt = false
     @State private var showingThreads = false
     @State private var showingSessions = false
@@ -120,10 +123,11 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var canPickSession: Bool {
-        transport != nil && pending == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
+        transport != nil && !memory.attachingImage && pending == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
     private var inputEnabled: Bool {
+        !memory.attachingImage &&
         transport != nil && job?.acceptsInput == true && failure == nil &&
         memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && tabActive && scenePhase == .active &&
         transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
@@ -143,7 +147,7 @@ private struct SavedTerminalPaneView: View {
             if memory.snapshot != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Reconnect", systemImage: "link", action: reconnect)
-                        .disabled(pending != nil)
+                        .disabled(pending != nil || memory.attachingImage)
                 }
             }
             if showsThreads {
@@ -211,6 +215,19 @@ private struct SavedTerminalPaneView: View {
             SSHPasswordSheet(login: host.login) { connect(.init(host: host, credential: .password($0))) }
         }
         .sheet(isPresented: $showingSessions) { sessionsPicker }
+        .sheet(isPresented: $showingAttachment) {
+            if let route = memory.observedHost, !route.socket.isEmpty, let job, let transport {
+                NavigationStack {
+                    PaneImageComposer(host: route, session: session, pane: terminal.pane, paneTitle: terminal.title,
+                                      job: job, transport: transport,
+                                      selected: $memory.selectedImage, attaching: $memory.attachingImage) { reason in
+                        requireDraftInspection(reason.message)
+                    }
+                }
+            } else {
+                ContentUnavailableView("Reconnect to Attach an Image", systemImage: "network.slash")
+            }
+        }
         .sheet(isPresented: $showingThreads) {
             SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions)
         }
@@ -318,7 +335,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var canReviewDictation: Bool {
-        transcriptReview == nil && transport != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
+        transcriptReview == nil && !memory.attachingImage && transport != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
         pending == nil && memory.deliveryNotice == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
@@ -396,6 +413,13 @@ private struct SavedTerminalPaneView: View {
                         Button("Enter") { propose(.key(.enter)) }
                             .buttonStyle(.bordered)
                             .disabled(!inputEnabled)
+                        Button("Attach Image", systemImage: "photo.badge.plus") {
+                            suspendDictation()
+                            drafting = false
+                            showingAttachment = true
+                        }
+                            .labelStyle(.iconOnly)
+                            .disabled(!inputEnabled || memory.observedHost?.socket.isEmpty != false)
                         Menu("Keys") {
                             Button("Paste without Enter") { propose(.text(memory.draft, sendEnter: false)) }
                                 .disabled(TerminalInput.bracketed(memory.draft) == nil)
@@ -423,7 +447,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func reconnect() {
-        guard pending == nil else { return }
+        guard pending == nil, !memory.attachingImage else { return }
         suspendDictation()
         if host.auth == .password {
             passwordPrompt = true

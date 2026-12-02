@@ -218,7 +218,7 @@ final class SavedSSHTransport: RuwacTransport {
         }
         guard request.operation == nil else { return false }
         switch request.method {
-        case .sessions:
+        case .sessions, .schema:
             return request.params == .init()
         case .windows, .panes:
             guard let session = request.params.session,
@@ -234,7 +234,7 @@ final class SavedSSHTransport: RuwacTransport {
             return request.params == .init(
                 pane: pane, lines: RuwacRequest.snapshotLines, buffer: "active", format: request.params.format
             )
-        case .job:
+        case .job, .probe:
             guard let pane = request.params.pane, pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else {
                 return false
             }
@@ -264,10 +264,42 @@ final class SavedSSHTransport: RuwacTransport {
         return suffix == "-key" || (suffix == "-enter" && key == .enter)
     }
 
+    func attachReviewedImage(_ review: PaneImageReview, session: RuwacSession, pane: RuwacPane) async throws -> PaneImageReceipt {
+        let socket = review.host.socket
+        var route = host
+        route.socket = socket
+        guard !socket.isEmpty, HostTabIdentity(route) == HostTabIdentity(review.host),
+              host.socket.isEmpty || host.socket.utf8.elementsEqual(socket.utf8),
+              !host.fingerprint.isEmpty else { throw TerminalInputError.targetChanged }
+        let client = RuwacClient(transport: PaneChannel(session: self, socket: socket))
+        let fresh = try await client.imageTarget(session: session, pane: pane, reviewedJob: review.agent.process)
+        guard fresh == review.agent else { throw TerminalInputError.targetChanged }
+        try Task.checkCancellation()
+        let path = try await connection.run(input: Data(), command: "umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX")
+        guard let directory = String(data: path, encoding: .utf8) else { throw PaneImageError.staging }
+        let upload = try PaneImageUpload(review: review, directory: directory)
+        let bytes = try upload.framed(with: review.image)
+        try Task.checkCancellation()
+        do {
+            let response = try await connection.run(input: bytes, command: requestCommand(socket: socket, verb: .image),
+                                                    timeout: .seconds(90))
+            let reply = try JSONDecoder().decode(Reply<PaneImageReceipt>.self, from: response)
+            guard reply.version == 0, reply.id == upload.id else { throw WireError.invalidReply }
+            let receipt = try reply.outcome.get()
+            try receipt.verify(upload: upload, provider: fresh.provider)
+            return receipt
+        } catch { throw PaneImageError.uncertain }
+    }
+
+    private enum Verb: String {
+        case request
+        case image = "image-receive"
+    }
+
     var command: String { requestCommand(socket: host.socket) }
 
-    private func requestCommand(socket: String) -> String {
-        let arguments = socket.isEmpty ? " request" : " --socket \(shellQuote(socket)) request"
+    private func requestCommand(socket: String, verb: Verb = .request) -> String {
+        let arguments = (socket.isEmpty ? "" : " --socket \(shellQuote(socket))") + " " + verb.rawValue
         return executableCommand(arguments: arguments)
     }
 

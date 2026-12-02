@@ -294,6 +294,97 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTAssertNil(access.current(for: host))
     }
 
+    func testReviewedPNGExceedingTheSSHWindowArrivesIntact() async throws {
+        let fixture = try Fixture.read()
+        let host = fixture.host(username: "image-large")
+        let transport = SavedSSHTransport(host: host, credential: .password(fixture.password))
+        let client = RuwacClient(transport: transport)
+        let sessions = try await client.sessions()
+        let session = try XCTUnwrap(sessions.first)
+        let windows = try await client.inventory(in: session)
+        let pane = try XCTUnwrap(windows.first?.panes.first { !$0.ended })
+        let job = try await client.terminalJob(session: session, pane: pane)
+        let target = try await client.imageTarget(session: session, pane: pane, reviewedJob: job)
+
+        // A 1024-square RGB PNG with one uncompressed DEFLATE block per scanline.
+        // Fixed PNG headers and checksums keep this fixture small in the test bundle.
+        var png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAABAAAAAQACAIAAADwf7zUADAYBklEQVR4AQ=="))
+        let samples = (0..<3072).map { UInt8(truncatingIfNeeded: $0) }
+        for y in 0..<1024 {
+            png.append(contentsOf: [y == 1023 ? 1 : 0, 0x01, 0x0c, 0xfe, 0xf3, 0])
+            png.append(contentsOf: samples)
+        }
+        png.append(try XCTUnwrap(Data(base64Encoded: "wNNmqCTyf9cAAAAASUVORK5CYII=")))
+        let image = PanePNG(bytes: png, sha256: "21910425d405d19c7b0beca186237d73a813c68b3b384eff9358fd6bd474a772", width: 1024, height: 1024)
+        let review = PaneImageReview(host: host, agent: target, image: image)
+        let receipt = try await transport.attachReviewedImage(review, session: session, pane: pane)
+        XCTAssertTrue(receipt.observed)
+        XCTAssertFalse(receipt.submitted)
+        XCTAssertEqual(receipt.bytes, png.count)
+        XCTAssertEqual(receipt.sha256, image.sha256)
+    }
+
+    func testReviewedPNGFrameAndReceiptOverPinnedSSH() async throws {
+        let fixture = try Fixture.read()
+        let bytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
+        let image = PanePNG(bytes: bytes, sha256: "c3ec764cf81143674982800a03cd0d67764e37632c7de139da4a6e38be2e57a4", width: 1, height: 1)
+        for username in ["image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued"] {
+            var host = fixture.host(username: username)
+            if username == "image-receipt" {
+                let expected = host.socket
+                host.socket = ""
+                host = try await SavedSSHTransport(host: host, credential: .password(fixture.password)).resolvedPaneHost()
+                XCTAssertEqual(host.socket, expected)
+            }
+            let transport = SavedSSHTransport(host: host, credential: .password(fixture.password))
+            let client = RuwacClient(transport: transport)
+            let sessions = try await client.sessions()
+            let session = try XCTUnwrap(sessions.first)
+            let windows = try await client.inventory(in: session)
+            let pane = try XCTUnwrap(windows.first?.panes.first { !$0.ended })
+            let job = try await client.terminalJob(session: session, pane: pane)
+            let target = try await client.imageTarget(session: session, pane: pane, reviewedJob: job)
+            if username == "image-receipt" {
+                var implicit = host
+                implicit.socket = ""
+                let unresolved = SavedSSHTransport(host: implicit, credential: .password(fixture.password))
+                do {
+                    _ = try await unresolved.attachReviewedImage(PaneImageReview(host: implicit, agent: target, image: image),
+                                                                 session: session, pane: pane)
+                    XCTFail("An unresolved daemon must not receive a reviewed image")
+                } catch let error as TerminalInputError {
+                    XCTAssertEqual(error, .targetChanged)
+                }
+                var reviewedHost = host
+                reviewedHost.socket = "/tmp/caf\u{e9}.sock"
+                var changedHost = reviewedHost
+                changedHost.socket = "/tmp/cafe\u{301}.sock"
+                let other = SavedSSHTransport(host: changedHost, credential: .password(fixture.password))
+                let original = PaneImageReview(host: reviewedHost, agent: target, image: image)
+                do {
+                    _ = try await other.attachReviewedImage(original, session: session, pane: pane)
+                    XCTFail("Changing the socket bytes must invalidate image approval")
+                } catch let error as TerminalInputError {
+                    XCTAssertEqual(error, .targetChanged)
+                }
+            }
+            let initial = try await client.snapshot(of: pane, format: .plain)
+            let initialCount = try XCTUnwrap(Int(initial.text))
+            let review = PaneImageReview(host: host, agent: target, image: image)
+            do {
+                let receipt = try await transport.attachReviewedImage(review, session: session, pane: pane)
+                XCTAssertTrue(["image-receipt", "image-queued"].contains(username))
+                XCTAssertEqual(receipt.observed, username == "image-receipt")
+                XCTAssertFalse(receipt.submitted)
+            } catch let error as PaneImageError {
+                XCTAssertTrue(["image-bad-receipt", "image-lost-receipt"].contains(username))
+                XCTAssertEqual(error, .uncertain)
+            }
+            let latest = try await client.snapshot(of: pane, format: .plain)
+            XCTAssertEqual(Int(latest.text), initialCount + 1)
+        }
+    }
+
     func testPaneRoutePreservesExactLinuxSocketBytesAndLegacyBehavior() throws {
         let path = "/run/user/1000/ruwac/e\u{301}.sock "
         XCTAssertEqual(Array(try SavedSSHTransport.paneSocket(from: Data((path + "\0").utf8)).utf8), Array(path.utf8))

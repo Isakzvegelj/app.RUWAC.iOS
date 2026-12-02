@@ -14,6 +14,7 @@ import secrets
 import socket
 import threading
 import uuid
+import zlib
 from pathlib import Path
 
 import paramiko
@@ -27,6 +28,10 @@ LIVE_PTY = None
 REVIEWED_PANE = None
 
 
+IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued", "image-queued-ui", "image-large"}
+IMAGE_ROUTE = br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else exec '/fixture/ruwac' engine status --json; fi"""
+IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
+IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
 INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss",
                "dictation-target"}
@@ -96,6 +101,7 @@ INTERACTIVE.update(DASHBOARD_USERS)
 
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
+        self.image_command = None
         self.password = password
         self.authorized_key = authorized_key
         self.audit = audit
@@ -109,7 +115,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope"} | INTERACTIVE
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope"} | INTERACTIVE | IMAGE_USERS
         if username == "live-paste":
             allowed = REVIEWED_PANE is not None
         if username == "live-pty":
@@ -132,10 +138,13 @@ class Fixture(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_exec_request(self, channel, command):
+        image_command = None
+        if self.username in IMAGE_USERS and command in {IMAGE_ROUTE, IMAGE_STAGE, COMMAND.removesuffix(b"request") + b"image-receive"}:
+            image_command = command
         thread_fixture = self.thread_fixtures.get(self.username)
         is_thread_command = thread_fixture is not None and command == thread_fixture.command
         event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
-        accepted = command == COMMAND or is_thread_command or event_id is not None
+        accepted = command == COMMAND or is_thread_command or event_id is not None or image_command is not None
         is_route_probe = False
         if not accepted and thread_fixture is not None:
             route_probe = (br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else """
@@ -145,7 +154,7 @@ class Fixture(paramiko.ServerInterface):
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             with self.command_ready:
-                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe)
+                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe, image_command)
                 self.command_ready.notify_all()
         return accepted
 
@@ -155,6 +164,7 @@ INTERACTIVE.update({"changed-after-paste", "lost-enter"})
 
 class Terminal:
     def __init__(self):
+        self.images = {}
         self.lock = threading.Lock()
         self.event_capture = threading.Event()
         self.event_closed = threading.Event()
@@ -212,6 +222,14 @@ class Terminal:
                     raise EOFError("simulated lost reply after accepting Enter")
             return {"queued": True}
 
+    def receive_image(self, username):
+        with self.lock:
+            self.images[username] = self.images.get(username, 0) + 1
+
+    def image_count(self, username):
+        with self.lock:
+            return self.images.get(username, 0)
+
     def capture(self, username):
         with self.lock:
             count = self.captures.get(username, 0) + 1
@@ -236,6 +254,20 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             raise ValueError("The live PTY lane is disabled")
         return read_pty_request(*LIVE_PTY, query)
     method, params = query["method"], query["params"]
+    if username in IMAGE_USERS and method in {"schema", "agent.probe", "job.query"}:
+        assert query["version"] == 0
+        if method == "schema":
+            assert params == {}
+            result = {"methods": ["pane.attachImage", "agent.probe"]}
+        else:
+            assert params == {"pane": RUNNING_PANE}
+            if method == "agent.probe":
+                result = {"pane": RUNNING_PANE, "selected": True, "process_detected": True,
+                          "adapter": "codex", "foreground_pid": 901}
+            else:
+                assert method == "job.query"
+                result = terminal.request(method, params, username, None)
+        return {"version": 0, "id": query["id"], "result": result}, 0
     operation = query.get("idempotency_key")
     if username == "picker-ui" and operation is None:
         result = picker_reply(method, params)
@@ -303,6 +335,8 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             return reply, 1
         ended = pane == ENDED_PANE
         text = "SSH saved pane output" if ended else "SSH running pane output"
+        if pane == RUNNING_PANE and username in IMAGE_USERS:
+            text = str(terminal.image_count(username))
         if pane == RUNNING_PANE and (username in INTERACTIVE or username == "refresh-ui"):
             text = terminal.capture(username)
         format = params.get("format", "plain")
@@ -338,14 +372,50 @@ def serve_channel(channel, fixture, audit, terminal):
                 channel_id = channel.get_id()
                 if not fixture.command_ready.wait_for(lambda: channel_id in fixture.commands, timeout=5):
                     return
-                is_thread_command, event_id, is_route_probe = fixture.commands.pop(channel_id)
+                is_thread_command, event_id, is_route_probe, image_command = fixture.commands.pop(channel_id)
             if event_id is not None:
                 terminal.stream_events(channel, event_id)
                 return
             channel.settimeout(5)
+            limit = 4 * LIMIT if fixture.username == "image-large" and image_command not in {None, IMAGE_STAGE} else LIMIT
             with channel.makefile("rb") as incoming:
-                body = incoming.read(LIMIT + 1)
-            assert len(body) <= LIMIT
+                body = incoming.read(limit + 1)
+            assert len(body) <= limit
+            if image_command == IMAGE_ROUTE:
+                assert not body
+                output = json.dumps({"version": 0, "result": {"machine": {"route_for_new_sessions": SOCKET}}}).encode()
+                status = 0
+            elif image_command == IMAGE_STAGE:
+                assert not body
+                output, status = IMAGE_DIRECTORY.encode(), 0
+            elif image_command:
+                size = int.from_bytes(body[:4], "big")
+                assert 0 < size <= 8192
+                header = json.loads(body[4:4 + size])
+                png = body[4 + size:]
+                assert png.startswith(b"\x89PNG\r\n\x1a\n") and hashlib.sha256(png).hexdigest() == header["sha256"]
+                dimension = 1024 if fixture.username == "image-large" else 1
+                assert header["bytes"] == len(png) and (header["width"], header["height"]) == (dimension, dimension)
+                if fixture.username == "image-large":
+                    assert png[16:24] == (1024).to_bytes(4, "big") * 2 and png[37:41] == b"IDAT"
+                    end = 41 + int.from_bytes(png[33:37], "big")
+                    assert zlib.decompress(png[41:end]) == (bytes(1) + bytes(range(256)) * 12) * 1024
+                assert header["pane"] == RUNNING_PANE and header["foreground_pid"] == 901
+                assert header["directory"] == IMAGE_DIRECTORY
+                terminal.receive_image(fixture.username)
+                if fixture.username == "image-lost-receipt":
+                    raise EOFError("simulated lost image receipt after accepting PNG")
+                receipt = {key: header[key] for key in ("pane", "sha256", "bytes", "width", "height")}
+                receipt.update(path=IMAGE_DIRECTORY + "/" + "a" * 32 + ".png", adapter="codex", queued=True,
+                               draft_attachment_observed=fixture.username not in {"image-queued", "image-queued-ui"}, consumed=False, submitted=False, file_mode=0o600,
+                               directory_mode=0o700)
+                if fixture.username == "image-bad-receipt":
+                    receipt["pane"] = SHELL_PANE
+                output, status = json.dumps({"version": 0, "id": header["id"], "result": receipt}).encode(), 0
+            if image_command is not None:
+                channel.sendall(output + b"\n")
+                channel.send_exit_status(status)
+                return
             threads = fixture.thread_fixtures.get(fixture.username)
             if is_route_probe:
                 assert not body
