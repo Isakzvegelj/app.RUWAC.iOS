@@ -233,7 +233,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let enterSetting = app.switches["Confirm Enter"]
         XCTAssertTrue(enterSetting.waitForExistence(timeout: 12))
         let control = enterSetting.switches.firstMatch
-        if control.exists { try tapWhenReady(control) } else { try tapWhenReady(enterSetting) }
+        if (enterSetting.value as? String) == "1" {
+            if control.exists { try tapWhenReady(control) } else { try tapWhenReady(enterSetting) }
+        }
         try tapWhenReady(settings.buttons["Done"])
 
         try tapWhenReady(app.buttons["Enter"])

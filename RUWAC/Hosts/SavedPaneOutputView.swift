@@ -426,6 +426,7 @@ private struct SavedTerminalPaneView: View {
                             .labelStyle(.iconOnly)
                             .disabled(!inputEnabled || memory.observedHost?.socket.isEmpty != false)
                         Menu("Keys") {
+                            Button("Terminal Key Confirmations") { showingKeyPreferences = true }
                             Button("Paste without Enter") { propose(.text(memory.draft, sendEnter: false)) }
                                 .disabled(!inputEnabled || TerminalInput.bracketed(memory.draft) == nil)
                             Section("Terminal keys") {
@@ -443,8 +444,8 @@ private struct SavedTerminalPaneView: View {
                                     }
                                 }
                             }
-                            Button("Terminal Key Confirmations") { showingKeyPreferences = true }
                         }
+                        .menuOrder(.fixed)
                         if pending != nil { ProgressView() }
                     }
                 }
