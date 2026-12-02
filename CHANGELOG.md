@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.15i2 - 2026-12-02 - ios
+- Package on-device terminal dictation for internal TestFlight. Physical microphone verification is pending.
+
 ## v0.2.15i1 - 2026-12-01 - ios
 - Dictate on device, review the transcript, and append it to the correct terminal draft after rechecking the live foreground process.
 
