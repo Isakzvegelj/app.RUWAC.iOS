@@ -220,6 +220,27 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testLivePickerMovesHighlightAndReviewsSelection() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "terminal-choices")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        let choices = app.buttons["Picker Options"]
+        let snapshot = app.staticTexts["snapshot-output"]
+        try tapWhenReady(choices)
+        try tapWhenReady(app.buttons["Third fixture option"])
+        XCTAssertTrue(waitForLabel(snapshot, containing: "❯ 3. Third fixture option"))
+        try tapWhenReady(choices)
+        try tapWhenReady(app.buttons["Third fixture option"])
+        XCTAssertTrue(app.buttons["Choose"].waitForExistence(timeout: 12))
+        XCTAssertFalse(snapshot.label.contains("Selected fixture option"))
+        try tapWhenReady(app.buttons["Choose"])
+        XCTAssertTrue(waitForLabel(snapshot, containing: "Selected fixture option 3"))
+    }
+
+    @MainActor
     func testRemotePackageMaintenanceWaitsForExplicitApproval() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "package-fixture",

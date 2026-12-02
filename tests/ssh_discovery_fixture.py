@@ -213,13 +213,15 @@ class Fixture(paramiko.ServerInterface):
         return accepted
 
 
-INTERACTIVE.update({"changed-after-paste", "lost-enter", "key-confirmation", "shell-window"})
+INTERACTIVE.update({"changed-after-paste", "lost-enter", "key-confirmation", "shell-window", "terminal-choices"})
 
 
 class Terminal:
     def __init__(self):
         self.images = {}
         self.picker_receipt = None
+        self.highlighted_choice = 1
+        self.chosen_option = False
         self.lock = threading.Lock()
         self.event_capture = threading.Event()
         self.event_closed = threading.Event()
@@ -254,7 +256,7 @@ class Terminal:
                 return {"session": SESSION_ID, "window": BUILD_WINDOW, "pane": RUNNING_PANE,
                         "pid": 401, "started_ms": 1234, "phase": "running", "pane_ended": False,
                         "foreground": {"pid": 902 if replaced else 901,
-                                       "command": "fixture-shell"}}
+                                       "command": "codex" if username == "terminal-choices" else "fixture-shell"}}
             match = re.fullmatch(r"([0-9a-fA-F-]{36})-(paste|enter|key)", operation or "")
             assert match and params.get("pane") == RUNNING_PANE
             uuid.UUID(match[1])
@@ -271,6 +273,13 @@ class Terminal:
                 return {"queued_bytes": len(text.encode())}
             assert method == "pane.sendKey" and match[2] in {"enter", "key"}
             assert set(params) == {"pane", "key"} and params["key"] in {"Enter", "Tab", "Escape", "Up", "Down", "CtrlC"}
+            if username == "terminal-choices":
+                if params["key"] == "Down":
+                    self.highlighted_choice = min(3, self.highlighted_choice + 1)
+                elif params["key"] == "Up":
+                    self.highlighted_choice = max(1, self.highlighted_choice - 1)
+                elif params["key"] == "Enter":
+                    self.chosen_option = True
             if params["key"] == "Enter":
                 self.entered[username] = self.entered.get(username, 0) + 1
                 if username == "lost-enter":
@@ -289,6 +298,13 @@ class Terminal:
         with self.lock:
             count = self.captures.get(username, 0) + 1
             self.captures[username] = count
+            if username == "terminal-choices":
+                if self.chosen_option:
+                    return f"Selected fixture option {self.highlighted_choice}"
+                titles = ["First fixture option", "Second fixture option", "Third fixture option"]
+                rows = [f"{'❯' if number == self.highlighted_choice else ' '} {number}. {title}"
+                        for number, title in enumerate(titles, 1)]
+                return "Select a fixture option\n" + "\n".join(rows) + "\nEnter to confirm"
             if username == "refresh-ui":
                 return f"SSH running pane output\nRead-only capture {count}"
             if username == "output-events":
@@ -383,6 +399,8 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             return {"version": 0, "id": query["id"],
                     "error": {"code": "METHOD_NOT_FOUND", "message": "legacy fixture"}}, 1
         result = terminal.request(method, params, username, operation)
+        if username == "terminal-choices" and method == "pane.sendKey":
+            audit("picker_key", username=username, key=params["key"])
         if username == "dictation-target":
             assert method == "job.query"
             result["foreground"]["command"] = next(terminal.dictation_commands)
