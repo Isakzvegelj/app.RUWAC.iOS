@@ -4,7 +4,7 @@ import SwiftUI
 struct SavedHostConnectionView: View {
     private struct Request: Identifiable {
         let id = UUID()
-        let credential: SSHCredential?
+        let transport: SavedSSHTransport?
     }
 
     private enum Sheet: Identifiable {
@@ -23,6 +23,8 @@ struct SavedHostConnectionView: View {
     let catalog: HostCatalog
     let editHost: () -> Void
     let removeHost: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var access = SavedHostAccess()
     @State private var request: Request?
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
@@ -86,18 +88,25 @@ struct SavedHostConnectionView: View {
         .navigationTitle(host.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: RuwacSession.self) { session in
-            SavedSessionInventoryView(host: host, session: session)
+            SavedSessionInventoryView(host: host, access: access, session: session)
         }
         .task(id: request?.id) {
             guard let request else { return }
             await run(request)
         }
         .onDisappear { request = nil }
-        .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                request?.transport?.disconnect()
+                request = nil
+                access.disconnect()
+            }
+        }
+        .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host, access: access) }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .password:
-                SSHPasswordSheet(login: host.login) { start(.password($0)) }
+                SSHPasswordSheet(login: host.login) { start(.init(host: host, credential: .password($0))) }
             case .fingerprint(let fingerprint):
                 SSHFingerprintSheet(address: host.address, fingerprint: fingerprint) {
                     do {
@@ -128,18 +137,20 @@ struct SavedHostConnectionView: View {
         failure = nil
         if host.fingerprint.isEmpty {
             start(nil)
+        } else if let current = access.current(for: host) {
+            start(current)
         } else if host.auth == .password {
             sheet = .password
         } else {
-            do { start(.phoneKey(try PhoneSSHKey.load())) }
+            do { start(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }
             catch { failure = error.localizedDescription }
         }
     }
 
-    private func start(_ credential: SSHCredential?) {
+    private func start(_ transport: SavedSSHTransport?) {
         failure = nil
         sessions = nil
-        request = Request(credential: credential)
+        request = Request(transport: transport)
     }
 
     private func showPublicKey() {
@@ -154,18 +165,21 @@ struct SavedHostConnectionView: View {
     private func run(_ operation: Request) async {
         defer { if request?.id == operation.id { request = nil } }
         do {
-            if let credential = operation.credential {
-                let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
-                let found = try await client.sessions()
+            if let transport = operation.transport {
+                let found = try await RuwacClient(transport: transport).sessions()
                 try Task.checkCancellation()
+                guard request?.id == operation.id else { return }
+                access.remember(transport)
                 sessions = found
             } else {
                 let fingerprint = try await SavedSSHTransport.fingerprint(for: host)
                 try Task.checkCancellation()
-                sheet = .fingerprint(fingerprint)
+                if request?.id == operation.id { sheet = .fingerprint(fingerprint) }
             }
         } catch {
-            if !Task.isCancelled { failure = error.localizedDescription }
+            guard !Task.isCancelled, request?.id == operation.id else { return }
+            if let transport = operation.transport { access.forget(transport, after: error) }
+            failure = error.localizedDescription
         }
     }
 }

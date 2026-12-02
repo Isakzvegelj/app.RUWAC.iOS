@@ -13,54 +13,53 @@ private final class SavedPaneMemory {
 
 struct SavedPaneOutputView: View {
     let host: SavedHost
+    let access: SavedHostAccess
     let showsThreads: Bool
     @State private var active: SavedTerminalDestination
-    @State private var credential: SSHCredential?
     @State private var memories: [SavedTerminalDestination.ID: SavedPaneMemory]
     @State private var inventory = SavedTerminalInventory()
 
-    init(host: SavedHost, session: RuwacSession, terminal: TerminalSelection,
-         initialCredential: SSHCredential? = nil, showsThreads: Bool = true) {
+    init(host: SavedHost, access: SavedHostAccess, session: RuwacSession, terminal: TerminalSelection,
+         showsThreads: Bool = true) {
         self.host = host
+        self.access = access
         self.showsThreads = showsThreads
         let initial = SavedTerminalDestination(session: session, terminal: terminal)
         _active = State(initialValue: initial)
-        _credential = State(initialValue: initialCredential)
         _memories = State(initialValue: [initial.id: SavedPaneMemory()])
     }
 
     var body: some View {
         if let memory = memories[active.id] {
-            SavedTerminalPaneView(host: host, session: active.session, terminal: active.terminal,
-                                  initialCredential: credential, showsThreads: showsThreads,
+            SavedTerminalPaneView(host: host, access: access, session: active.session, terminal: active.terminal,
+                                  showsThreads: showsThreads,
                                   memory: memory, inventory: inventory, selectTerminal: select)
                 .id(active.id)
         }
     }
 
-    private func select(_ destination: SavedTerminalDestination, using credential: SSHCredential) {
+    private func select(_ destination: SavedTerminalDestination) {
         guard destination.id != active.id else { return }
         if memories[destination.id] == nil { memories[destination.id] = SavedPaneMemory() }
-        self.credential = credential
         active = destination
     }
 }
 
 private struct SavedTerminalPaneView: View {
     let host: SavedHost
+    let access: SavedHostAccess
     let session: RuwacSession
     let terminal: TerminalSelection
-    let initialCredential: SSHCredential?
     let showsThreads: Bool
     @Bindable var memory: SavedPaneMemory
     let inventory: SavedTerminalInventory
-    let selectTerminal: (SavedTerminalDestination, SSHCredential) -> Void
+    let selectTerminal: (SavedTerminalDestination) -> Void
 
     @Environment(PaneTranscripts.self) private var paneTranscripts
     @Environment(\.connectionTabActive) private var tabActive
     @Environment(\.scenePhase) private var scenePhase
     @FocusState private var drafting: Bool
-    @State private var credential: SSHCredential?
+    @State private var transport: SavedSSHTransport?
     @State private var job: TerminalJob?
     @State private var passwordPrompt = false
     @State private var showingThreads = false
@@ -91,15 +90,15 @@ private struct SavedTerminalPaneView: View {
     private struct PendingInput: Identifiable {
         let id = UUID()
         let proposal: ProposedInput
-        let credential: SSHCredential
+        let transport: SavedSSHTransport
     }
 
     private var canPickSession: Bool {
-        credential != nil && pending == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
+        transport != nil && pending == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
     private var inputEnabled: Bool {
-        credential != nil && job?.acceptsInput == true && failure == nil &&
+        transport != nil && job?.acceptsInput == true && failure == nil &&
         memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && tabActive && scenePhase == .active &&
         transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
     }
@@ -129,12 +128,12 @@ private struct SavedTerminalPaneView: View {
         .task {
             guard !didStart else { return }
             didStart = true
-            if let initialCredential { connect(initialCredential) }
+            if let current = access.current(for: host) { connect(current) }
             else { reconnect() }
         }
         .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
-            guard tabActive, scenePhase == .active, let credential else { return }
-            await observe(using: credential)
+            guard tabActive, scenePhase == .active, let transport else { return }
+            await observe(using: transport)
         }
         .task(id: pending?.id) {
             guard let pending else { return }
@@ -147,6 +146,12 @@ private struct SavedTerminalPaneView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || (phase != .active && dictation.phase != .authorizing) {
                 suspendDictation()
+            }
+            if phase == .background {
+                access.disconnect()
+                transport = nil
+                job = nil
+                checkedOutputAvailable = false
             }
         }
         .onChange(of: tabActive) { _, active in
@@ -171,11 +176,11 @@ private struct SavedTerminalPaneView: View {
             }
         }
         .sheet(isPresented: $passwordPrompt) {
-            SSHPasswordSheet(login: host.login) { connect(.password($0)) }
+            SSHPasswordSheet(login: host.login) { connect(.init(host: host, credential: .password($0))) }
         }
         .sheet(isPresented: $showingSessions) { sessionsPicker }
         .sheet(isPresented: $showingThreads) {
-            SavedThreadsView(host: host, initialCredential: credential)
+            SavedThreadsView(host: host, access: access)
         }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
@@ -198,10 +203,10 @@ private struct SavedTerminalPaneView: View {
             if let snapshot = memory.snapshot {
                 SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
                                      refresh: refresh, statusOverride: outputStatus, canFollow: true,
-                                     canRefreshFullscreen: credential != nil,
+                                     canRefreshFullscreen: transport != nil,
                                      openSessions: openSessionsAction)
                     .safeAreaInset(edge: .bottom, spacing: 0) { controls }
-            } else if credential != nil {
+            } else if transport != nil {
                 ProgressView("Loading Pane Output…")
             } else {
                 ContentUnavailableView {
@@ -216,12 +221,12 @@ private struct SavedTerminalPaneView: View {
     }
 
     @ViewBuilder private var sessionsPicker: some View {
-        if let credential {
-            SavedTerminalSessionsView(host: host, credential: credential,
+        if let transport {
+            SavedTerminalSessionsView(transport: transport,
                                       current: .init(session: session, terminal: terminal),
                                       inventory: inventory) { destination in
                 showingSessions = false
-                selectTerminal(destination, credential)
+                selectTerminal(destination)
             }
         }
     }
@@ -280,15 +285,15 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var canReviewDictation: Bool {
-        transcriptReview == nil && credential != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
+        transcriptReview == nil && transport != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
         pending == nil && memory.deliveryNotice == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
     private func reviewDictationTarget(_ review: UUID) async {
         defer { if transcriptReview == review { transcriptReview = nil } }
-        guard let target = job, let credential, dictation.phase == .idle, tabActive, scenePhase == .active else { return }
+        guard let target = job, let transport, dictation.phase == .idle, tabActive, scenePhase == .active else { return }
         let recording = dictation
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+        let client = RuwacClient(transport: transport)
         do {
             try await client.verify(target, session: session, pane: terminal.pane)
             try Task.checkCancellation()
@@ -313,7 +318,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var outputStatus: LocalizedStringKey {
-        if credential == nil { return "Disconnected · Last output" }
+        if transport == nil { return "Disconnected · Last output" }
         if job?.acceptsInput == true { return memory.live ? "Live output · Connected" : "Auto-refresh paused · Connected" }
         return "Live snapshot · Read-only"
     }
@@ -326,7 +331,7 @@ private struct SavedTerminalPaneView: View {
             if let deliveryNotice = memory.deliveryNotice {
                 Text(deliveryNotice).font(.footnote)
                 Button("I checked the terminal") { memory.deliveryNotice = nil }
-                    .disabled(!checkedOutputAvailable || credential == nil || job?.acceptsInput != true)
+                    .disabled(!checkedOutputAvailable || transport == nil || job?.acceptsInput != true)
             }
             HStack {
                 Button("Sessions", systemImage: "rectangle.stack", action: showSessions)
@@ -388,33 +393,35 @@ private struct SavedTerminalPaneView: View {
         if host.auth == .password {
             passwordPrompt = true
         } else {
-            do { connect(.phoneKey(try PhoneSSHKey.load())) }
+            do { connect(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }
             catch { disconnect(error) }
         }
     }
 
-    private func connect(_ credential: SSHCredential) {
+    private func connect(_ connected: SavedSSHTransport) {
         suspendDictation()
         failure = nil
         job = nil
         checkedOutputAvailable = false
-        self.credential = credential
+        access.remember(connected)
+        transport = connected
         revision += 1
     }
 
     private func disconnect(_ error: any Error) {
         suspendDictation()
         failure = error.localizedDescription
-        credential = nil
+        if let transport, access.current(for: host) === transport { access.disconnect() }
+        transport = nil
         job = nil
     }
 
     private func refresh() {
-        if credential == nil { reconnect() } else { revision += 1 }
+        if transport == nil { reconnect() } else { revision += 1 }
     }
 
-    private func observe(using credential: SSHCredential) async {
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+    private func observe(using active: SavedSSHTransport) async {
+        let client = RuwacClient(transport: active)
         do {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
@@ -463,7 +470,7 @@ private struct SavedTerminalPaneView: View {
                 }
             }
         } catch {
-            if !Task.isCancelled { disconnect(error) }
+            if !Task.isCancelled, transport === active { disconnect(error) }
         }
     }
 
@@ -474,8 +481,8 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func confirmSend() {
-        guard inputEnabled, let proposed, job == proposed.target, let credential else { return }
-        pending = PendingInput(proposal: proposed, credential: credential)
+        guard inputEnabled, let proposed, job == proposed.target, let transport else { return }
+        pending = PendingInput(proposal: proposed, transport: transport)
         self.proposed = nil
     }
 
@@ -483,20 +490,20 @@ private struct SavedTerminalPaneView: View {
         memory.deliveryNotice = message
         job = nil
         checkedOutputAvailable = false
-        if credential != nil { refresh() }
+        if transport != nil { refresh() }
     }
 
     private func deliver(_ action: PendingInput) async {
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: action.credential, allowsTerminalInput: true))
+        let client = RuwacClient(transport: SavedSSHTransport.ReviewedInputChannel(session: action.transport))
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
             if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(memory.draft.utf8) { memory.draft = "" }
-            if credential != nil { refresh() }
+            if transport != nil { refresh() }
         } catch let error as TerminalInputError where error.requiresDraftInspection {
             requireDraftInspection(error.localizedDescription)
         } catch {
-            disconnect(error)
+            if transport === action.transport { disconnect(error) }
         }
     }
 }

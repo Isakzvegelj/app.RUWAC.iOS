@@ -2,11 +2,11 @@ import SwiftUI
 
 struct SavedThreadsView: View {
     let host: SavedHost
-    var initialCredential: SSHCredential? = nil
+    let access: SavedHostAccess
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var queryFocused: Bool
-    @State private var credential: SSHCredential?
+    @State private var transport: SavedSSHTransport?
     @State private var provider = ThreadProvider.codex
     @State private var query = ""
     @State private var showInternal = false
@@ -72,8 +72,8 @@ struct SavedThreadsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { closeButton }
             .navigationDestination(item: $destination) { target in
-                SavedPaneOutputView(host: host, session: target.session, terminal: target.selection,
-                                    initialCredential: credential, showsThreads: false)
+                SavedPaneOutputView(host: host, access: access, session: target.session, terminal: target.selection,
+                                    showsThreads: false)
                     .toolbar { closeButton }
             }
         }
@@ -81,20 +81,20 @@ struct SavedThreadsView: View {
         .task {
             guard !didStart else { return }
             didStart = true
-            if let initialCredential { authenticate(initialCredential) }
+            if let current = access.current(for: host) { authenticate(current) }
             else { connect() }
         }
         .task(id: lookup?.id) {
-            guard let lookup, let credential else { return }
-            await load(lookup, using: credential)
+            guard let lookup, let transport else { return }
+            await load(lookup, using: transport)
         }
         .task(id: pending?.id) {
-            guard let pending, let credential else { return }
-            await resume(pending, using: credential)
+            guard let pending, let transport else { return }
+            await resume(pending, using: transport)
         }
         .sheet(isPresented: $enteringPassword) {
             SSHPasswordSheet(login: host.login, explanation: "Sign in to search saved threads on this account.",
-                             connect: { authenticate(.password($0)) })
+                             connect: { authenticate(.init(host: host, credential: .password($0))) })
         }
         .alert("Resume this \(selected?.provider.name ?? provider.name) thread?",
                isPresented: $confirmResume, presenting: selected) { selection in
@@ -144,8 +144,8 @@ struct SavedThreadsView: View {
                 Toggle("Show internal safety reviews", isOn: $showInternal)
                     .onChange(of: showInternal) { _, _ in search() }
             }
-            Button(credential == nil ? "Sign In" : "Search") {
-                if credential == nil { connect() } else { search() }
+            Button(transport == nil ? "Sign In" : "Search") {
+                if transport == nil { connect() } else { search() }
             }
             .accessibilityIdentifier("thread-search-submit")
         } header: {
@@ -189,13 +189,13 @@ struct SavedThreadsView: View {
         if host.auth == .password {
             enteringPassword = true
         } else {
-            do { authenticate(.phoneKey(try PhoneSSHKey.load())) }
+            do { authenticate(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }
             catch { failure = error.localizedDescription }
         }
     }
 
-    private func authenticate(_ credential: SSHCredential) {
-        self.credential = credential
+    private func authenticate(_ transport: SavedSSHTransport) {
+        self.transport = transport
         search()
     }
 
@@ -210,7 +210,7 @@ struct SavedThreadsView: View {
             warning = nil
             searched = false
         }
-        guard credential != nil else { return }
+        guard transport != nil else { return }
         guard query.unicodeScalars.count <= 200 else {
             failure = "Enter up to 200 characters to search."
             return
@@ -218,14 +218,15 @@ struct SavedThreadsView: View {
         lookup = Lookup(provider: provider, query: query, offset: offset, showInternal: provider == .codex && showInternal)
     }
 
-    private func load(_ operation: Lookup, using credential: SSHCredential) async {
+    private func load(_ operation: Lookup, using transport: SavedSSHTransport) async {
         defer { if lookup?.id == operation.id { lookup = nil } }
-        let client = SavedThreadClient(transport: SavedSSHTransport(host: host, credential: credential))
+        let client = SavedThreadClient(transport: transport)
         do {
             let page = try await client.search(provider: operation.provider, query: operation.query,
                                                offset: operation.offset, includeInternal: operation.showInternal)
             try Task.checkCancellation()
             guard lookup?.id == operation.id else { return }
+            access.remember(transport)
             let existing = Set(rows.map(\.id))
             rows += page.threads.filter { !existing.contains($0.id) }
             nextOffset = page.nextOffset
@@ -233,16 +234,18 @@ struct SavedThreadsView: View {
             searched = true
         } catch {
             if !Task.isCancelled, lookup?.id == operation.id {
-                if error as? SavedSSHError == .authentication { self.credential = nil }
+                if (error as? SavedSSHError)?.requiresReconnect == true {
+                    access.forget(transport, after: error)
+                    self.transport = nil
+                }
                 failure = error.localizedDescription
             }
         }
     }
 
-    private func resume(_ operation: Resume, using credential: SSHCredential) async {
+    private func resume(_ operation: Resume, using transport: SavedSSHTransport) async {
         defer { pending = nil }
         failure = nil
-        let transport = SavedSSHTransport(host: host, credential: credential)
         do {
             let receipt = try await SavedThreadClient(transport: transport)
                 .resume(operation.thread, provider: operation.provider)

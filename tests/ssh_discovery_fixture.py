@@ -94,14 +94,15 @@ class Fixture(paramiko.ServerInterface):
         self.audit = audit
         self.username = ""
         self.thread_fixtures = thread_fixtures
-        self.is_thread_command = False
-        self.command_ready = threading.Event()
+        self.commands = {}
+        self.command_ready = threading.Condition()
+        self.connection_id = str(uuid.uuid4())
 
     def get_allowed_auths(self, username):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane"} | INTERACTIVE
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope"} | INTERACTIVE
         if username == "live-paste":
             allowed = REVIEWED_PANE is not None
         if username == "live-pty":
@@ -125,11 +126,13 @@ class Fixture(paramiko.ServerInterface):
 
     def check_channel_exec_request(self, channel, command):
         thread_fixture = self.thread_fixtures.get(self.username)
-        self.is_thread_command = thread_fixture is not None and command == thread_fixture.command
-        accepted = command == COMMAND or self.is_thread_command
+        is_thread_command = thread_fixture is not None and command == thread_fixture.command
+        accepted = command == COMMAND or is_thread_command
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
-            self.command_ready.set()
+            with self.command_ready:
+                self.commands[channel.get_id()] = is_thread_command
+                self.command_ready.notify_all()
         return accepted
 
 
@@ -279,35 +282,54 @@ def discovery_reply(query, username, audit, terminal, threads=None):
     return reply, 0
 
 
+def serve_channel(channel, fixture, audit, terminal):
+    try:
+        with channel:
+            with fixture.command_ready:
+                channel_id = channel.get_id()
+                if not fixture.command_ready.wait_for(lambda: channel_id in fixture.commands, timeout=5):
+                    return
+                is_thread_command = fixture.commands.pop(channel_id)
+            channel.settimeout(5)
+            with channel.makefile("rb") as incoming:
+                body = incoming.read(LIMIT + 1)
+            assert len(body) <= LIMIT
+            threads = fixture.thread_fixtures.get(fixture.username)
+            query = json.loads(body)
+            if is_thread_command:
+                assert threads is not None and len(body) <= 16_384
+                output, status = threads.run(body, audit), 0
+                if fixture.username == "threads-loss" and query["action"] == "resume":
+                    return
+            else:
+                reply, status = discovery_reply(query, fixture.username, audit, terminal, threads)
+                if fixture.username == "changed-folder" and isinstance(reply.get("result"), dict) and "foreground" in reply["result"]:
+                    with terminal.lock:
+                        count = terminal.jobs[fixture.username]
+                    reply["result"]["foreground"]["cwd"] = "/fixture/Café" if count == 1 else "/fixture/Cafe\u0301"
+                if fixture.username == "connection-scope" and query["method"] == "session.list":
+                    reply["result"] = [dict(SESSIONS[0], name=fixture.connection_id)]
+                output = json.dumps(reply).encode()
+            channel.sendall(output + b"\n")
+            channel.send_exit_status(status)
+    except (EOFError, OSError, paramiko.SSHException):
+        pass
+    except (AssertionError, ValueError, TypeError, KeyError):
+        audit("invalid_request")
+
+
 def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures):
     transport = paramiko.Transport(client)
     try:
         transport.add_server_key(host_key)
         fixture = Fixture(password, authorized_key, audit, thread_fixtures)
         transport.start_server(server=fixture)
-        channel = transport.accept(10)
-        if channel is None or not fixture.command_ready.wait(5):
-            return
-        channel.settimeout(5)
-        with channel.makefile("rb") as incoming:
-            body = incoming.read(LIMIT + 1)
-        assert len(body) <= LIMIT
-        threads = thread_fixtures.get(fixture.username)
-        if fixture.is_thread_command:
-            assert threads is not None and len(body) <= 16_384
-            output, status = threads.run(body, audit), 0
-            if fixture.username == "threads-loss" and json.loads(body)["action"] == "resume":
-                raise EOFError("simulated lost thread resume reply")
-        else:
-            reply, status = discovery_reply(json.loads(body), fixture.username, audit, terminal, threads)
-            if fixture.username == "changed-folder" and isinstance(reply.get("result"), dict) and "foreground" in reply["result"]:
-                with terminal.lock:
-                    count = terminal.jobs[fixture.username]
-                reply["result"]["foreground"]["cwd"] = "/fixture/Café" if count == 1 else "/fixture/Cafe\u0301"
-            output = json.dumps(reply).encode()
-        channel.sendall(output + b"\n")
-        channel.send_exit_status(status)
-        channel.close()
+        while transport.is_active():
+            channel = transport.accept(1)
+            if channel is None:
+                continue
+            threading.Thread(target=serve_channel, args=(channel, fixture, audit, terminal),
+                             daemon=True).start()
     except (EOFError, OSError, paramiko.SSHException):
         # Probes and refused host keys intentionally close before opening a channel.
         pass

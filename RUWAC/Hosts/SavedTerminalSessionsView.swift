@@ -25,8 +25,7 @@ final class SavedTerminalInventory {
 }
 
 struct SavedTerminalSessionsView: View {
-    let host: SavedHost
-    let credential: SSHCredential
+    let transport: SavedSSHTransport
     let current: SavedTerminalDestination
     let inventory: SavedTerminalInventory
     let select: (SavedTerminalDestination) -> Void
@@ -84,7 +83,7 @@ struct SavedTerminalSessionsView: View {
     private func refresh() async {
         loading = true
         failure = nil
-        let client = RuwacClient(transport: SavedSSHTransport(host: host, credential: credential))
+        let client = RuwacClient(transport: transport)
         do {
             let sessions = try await client.sessions()
             var entries: [SavedTerminalInventory.Entry] = []

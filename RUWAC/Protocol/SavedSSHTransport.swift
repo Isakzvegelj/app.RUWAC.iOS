@@ -15,6 +15,7 @@ enum SavedSSHError: LocalizedError, Equatable {
     case authentication
     case connection
     case timeout
+    case busy
     case commandUnavailable
     case remoteFailure
     case invalidReply
@@ -27,9 +28,18 @@ enum SavedSSHError: LocalizedError, Equatable {
         case .authentication: "The server refused SSH authentication. Check the password or enrolled phone key."
         case .connection: "Couldn’t reach the SSH server. Check the address, port, and network."
         case .timeout: "The SSH request timed out."
+        case .busy: "Too many SSH requests are in progress."
         case .commandUnavailable: "RUWAC is unavailable at the saved executable path."
         case .remoteFailure: "Couldn’t read inventory from the existing RUWAC daemon. Check that it is running for this SSH account and socket."
         case .invalidReply: "The SSH server returned an invalid or oversized RUWAC reply."
+        }
+    }
+    var requiresReconnect: Bool {
+        switch self {
+        case .connection, .authentication, .changedFingerprint, .hostKeyUnavailable, .timeout:
+            true
+        default:
+            false
         }
     }
 }
@@ -39,16 +49,29 @@ enum SSHCredential: Sendable {
     case phoneKey(NIOSSHPrivateKey)
 }
 
-struct SavedSSHTransport: RuwacTransport {
+final class SavedSSHTransport: RuwacTransport {
     let host: SavedHost
-    let credential: SSHCredential
-    var allowsTerminalInput = false
+    private let connection: SSHConnection
+
+    private let allowsTerminalInput: Bool
+
+    init(host: SavedHost, credential: SSHCredential, allowsTerminalInput: Bool = false) {
+        self.allowsTerminalInput = allowsTerminalInput
+        self.host = host
+        connection = SSHConnection(host: host, credential: credential)
+    }
+
+    deinit { connection.disconnect() }
+
+    func disconnect() { connection.disconnect() }
 
     static func fingerprint(for host: SavedHost) async throws -> String {
         try host.validate(requireUsername: true)
         guard host.fingerprint.isEmpty else { throw SavedSSHError.changedFingerprint }
         do {
-            _ = try await SSHOperation(host: host, credential: nil, input: Data(), command: "").run()
+            let probe = SSHConnection(host: host, credential: nil)
+            defer { probe.disconnect() }
+            _ = try await probe.run(input: Data(), command: "")
         } catch SavedSSHError.verifyFingerprint(let fingerprint) {
             return fingerprint
         }
@@ -66,15 +89,27 @@ struct SavedSSHTransport: RuwacTransport {
         guard host.acceptsFingerprint(presented) else { throw SavedSSHError.changedFingerprint }
     }
 
+    struct ReviewedInputChannel: RuwacTransport {
+        let session: SavedSSHTransport
+
+        func exchange(_ frame: Data) async throws -> Data {
+            try await session.exchange(frame, allowsTerminalInput: true)
+        }
+    }
+
     func exchange(_ frame: Data) async throws -> Data {
+        try await exchange(frame, allowsTerminalInput: allowsTerminalInput)
+    }
+
+    private func exchange(_ frame: Data, allowsTerminalInput: Bool) async throws -> Data {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
         let request = try JSONDecoder().decode(RuwacRequest.self, from: ProtocolFrame.decode(frame))
-        guard request.version == 0, permits(request) else {
+        guard request.version == 0, permits(request, allowsTerminalInput: allowsTerminalInput) else {
             throw SavedSSHError.remoteFailure
         }
         let input = try JSONEncoder().encode(request)
-        let output = try await SSHOperation(host: host, credential: credential, input: input, command: command).run()
+        let output = try await connection.run(input: input, command: command)
         return try ProtocolFrame.encode(output)
     }
 
@@ -87,8 +122,8 @@ struct SavedSSHTransport: RuwacTransport {
         let input = try JSONEncoder().encode(request)
         guard input.count <= 16_384 else { throw SavedThreadError.invalidRequest }
         do {
-            return try await SSHOperation(host: host, credential: credential, input: input,
-                                          command: "exec python3 -c " + shellQuote(helper), timeout: .seconds(60)).run()
+            return try await connection.run(input: input, command: "exec python3 -c " + shellQuote(helper),
+                                            timeout: .seconds(60))
         } catch SavedSSHError.commandUnavailable {
             throw SavedThreadError.pythonUnavailable
         }
@@ -98,9 +133,9 @@ struct SavedSSHTransport: RuwacTransport {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    private func permits(_ request: RuwacRequest) -> Bool {
+    private func permits(_ request: RuwacRequest, allowsTerminalInput: Bool) -> Bool {
         if request.method == .sendText || request.method == .sendKey {
-            return permitsInput(request)
+            return allowsTerminalInput && permitsInput(request)
         }
         guard request.operation == nil else { return false }
         switch request.method {
@@ -128,7 +163,7 @@ struct SavedSSHTransport: RuwacTransport {
     }
 
     private func permitsInput(_ request: RuwacRequest) -> Bool {
-        guard allowsTerminalInput, let pane = request.params.pane,
+        guard let pane = request.params.pane,
               pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil,
               let operation = request.operation else { return false }
         guard let separator = operation.lastIndex(of: "-"),
@@ -157,45 +192,94 @@ struct SavedSSHTransport: RuwacTransport {
     }
 }
 
-/// All mutable state is confined to the assigned event loop. Each operation owns one SSH connection.
-private final class SSHOperation: @unchecked Sendable,
+/// One pinned parent channel. Requests and the authentication state share its event loop.
+private final class SSHConnection: @unchecked Sendable,
     NIOSSHClientServerAuthenticationDelegate, NIOSSHClientUserAuthenticationDelegate {
-    private let loop = MultiThreadedEventLoopGroup.singleton.next()
-    private let host: SavedHost
-    private let input: Data
-    private let command: String
-    private let result: EventLoopPromise<Data>
-    private let timeout: TimeAmount
-    private var credential: SSHCredential?
-    private var timer: Scheduled<Void>?
-    private var parent: (any Channel)?
-    private var finished = false
-    private var verifiedHostKey = false
-    private var verificationError: SavedSSHError?
 
-    init(host: SavedHost, credential: SSHCredential?, input: Data, command: String, timeout: TimeAmount = .seconds(20)) {
-        self.host = host
-        self.credential = credential
-        self.input = input
-        self.command = command
-        self.timeout = timeout
-        result = loop.makePromise()
+    private final class Exchange: @unchecked Sendable {
+        let id = UUID()
+        let input: Data
+        let command: String
+        let reply: EventLoopPromise<Data>
+        let timeout: TimeAmount
+        // Only accessed by the owning connection's event loop.
+        var child: (any Channel)?
+        var timer: Scheduled<Void>?
+        var finished = false
+
+        init(input: Data, command: String, timeout: TimeAmount, loop: any EventLoop) {
+            self.input = input
+            self.command = command
+            self.timeout = timeout
+            reply = loop.makePromise()
+        }
     }
 
-    func run() async throws -> Data {
-        try await withTaskCancellationHandler {
-            loop.execute { self.start() }
-            let reply = try await result.futureResult.get()
+    private let loop = MultiThreadedEventLoopGroup.singleton.next()
+    private let host: SavedHost
+    private var credential: SSHCredential?
+    private var parent: (any Channel)?
+    private var handler: NIOSSHHandler?
+    private var pendingOpens = 0
+    private var connecting = false
+    private var verifiedHostKey = false
+    private var reachedSession = false
+    private var verificationError: SavedSSHError?
+    private var connectionError: SavedSSHError?
+    private var exchanges: [UUID: Exchange] = [:]
+
+    init(host: SavedHost, credential: SSHCredential?) {
+        self.host = host
+        self.credential = credential
+    }
+
+    func run(input: Data, command: String, timeout: TimeAmount = .seconds(20)) async throws -> Data {
+        try Task.checkCancellation()
+        let exchange = Exchange(input: input, command: command, timeout: timeout, loop: loop)
+        return try await withTaskCancellationHandler {
+            loop.execute { self.submit(exchange) }
+            let reply = try await exchange.reply.futureResult.get()
             try Task.checkCancellation()
             return reply
         } onCancel: {
-            loop.execute { self.finish(.failure(CancellationError())) }
+            loop.execute { self.cancel(exchange) }
+        }
+    }
+
+    func disconnect() {
+        loop.execute { self.close(.connection) }
+    }
+
+    private func submit(_ exchange: Exchange) {
+        loop.preconditionInEventLoop()
+        guard !exchange.finished else { return }
+        if let connectionError {
+            finish(exchange, .failure(connectionError))
+            return
+        }
+        guard exchanges.count < 8, pendingOpens < 8 else {
+            finish(exchange, .failure(SavedSSHError.busy))
+            return
+        }
+        exchanges[exchange.id] = exchange
+        exchange.timer = loop.scheduleTask(in: exchange.timeout) { [weak self, weak exchange] in
+            guard let self, let exchange, !exchange.finished else { return }
+            if exchange.child?.isActive != true {
+                // Bound pending SSH channel-open requests as well as active children.
+                self.close(.timeout)
+            } else {
+                self.finish(exchange, .failure(SavedSSHError.timeout))
+            }
+        }
+        if let handler {
+            open(exchange, using: handler)
+        } else if !connecting {
+            start()
         }
     }
 
     private func start() {
-        guard !finished else { return }
-        timer = loop.scheduleTask(in: timeout) { self.finish(.failure(SavedSSHError.timeout)) }
+        connecting = true
         ClientBootstrap(group: loop)
             .connectTimeout(.seconds(10))
             .channelOption(ChannelOptions.autoRead, value: false)
@@ -203,21 +287,22 @@ private final class SSHOperation: @unchecked Sendable,
             .whenComplete { result in
                 switch result {
                 case .success(let channel):
-                    guard !self.finished else {
+                    guard self.connectionError == nil else {
                         channel.close(promise: nil)
                         return
                     }
                     self.setup(channel)
                 case .failure:
-                    self.finish(.failure(SavedSSHError.connection))
+                    self.close(.connection)
                 }
             }
     }
 
     private func setup(_ channel: any Channel) {
         parent = channel
-        channel.closeFuture.whenComplete { _ in
-            self.finish(.failure(self.verifiedHostKey ? SavedSSHError.authentication : SavedSSHError.hostKeyUnavailable))
+        channel.closeFuture.whenComplete { [weak self] _ in
+            guard let self else { return }
+            self.close(self.closedParentError)
         }
         let ssh = NIOSSHHandler(
             role: .client(.init(userAuthDelegate: self, serverAuthDelegate: self)),
@@ -228,40 +313,93 @@ private final class SSHOperation: @unchecked Sendable,
         )
         do {
             let pipeline = channel.pipeline.syncOperations
-            try pipeline.addHandler(SSHParentErrors { self.finish(.failure($0)) })
+            try pipeline.addHandler(SSHParentErrors { [weak self] error in self?.close(error) })
             try pipeline.addHandler(ssh, position: .first)
             if !host.fingerprint.isEmpty {
-                let opened = loop.makePromise(of: Channel.self)
-                ssh.createChannel(opened) { child, type in
-                    child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMapThrowing {
-                        guard type == .session, self.verifiedHostKey, !self.finished else {
-                            throw SavedSSHError.remoteFailure
-                        }
-                        try child.pipeline.syncOperations.addHandler(SSHDiscoveryReply(
-                            command: self.command, input: self.input, complete: self.finish
-                        ))
-                    }
-                }
-                opened.futureResult.whenFailure { _ in self.finish(.failure(SavedSSHError.remoteFailure)) }
+                handler = ssh
+                for exchange in Array(exchanges.values) { open(exchange, using: ssh) }
             }
             channel.setOption(ChannelOptions.autoRead, value: true)
-                .whenFailure { _ in self.finish(.failure(SavedSSHError.connection)) }
+                .whenFailure { _ in self.close(.connection) }
         } catch {
-            finish(.failure(SavedSSHError.connection))
+            close(.connection)
         }
     }
 
-    private func finish(_ outcome: Result<Data, any Error>) {
+    private func open(_ exchange: Exchange, using ssh: NIOSSHHandler) {
+        guard !exchange.finished else { return }
+        let opened = loop.makePromise(of: Channel.self)
+        pendingOpens += 1
+        let deadline = loop.scheduleTask(in: .seconds(20)) { [weak self] in self?.close(.timeout) }
+        opened.futureResult.whenComplete { [weak self] _ in
+            deadline.cancel()
+            self?.pendingOpens -= 1
+        }
+        ssh.createChannel(opened) { [weak self, weak exchange] child, type in
+            guard let self, let exchange, !exchange.finished, self.connectionError == nil,
+                  self.verifiedHostKey, type == .session else {
+                return child.eventLoop.makeFailedFuture(SavedSSHError.remoteFailure)
+            }
+            self.reachedSession = true
+            exchange.child = child
+            return child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMapThrowing {
+                guard !exchange.finished else { throw CancellationError() }
+                try child.pipeline.syncOperations.addHandler(SSHDiscoveryReply(
+                    command: exchange.command, input: exchange.input
+                ) { [weak self, weak exchange] outcome in
+                    guard let self, let exchange else { return }
+                    if case .failure = outcome, self.parent?.isActive == false {
+                        self.close(.connection)
+                    } else {
+                        self.finish(exchange, outcome)
+                    }
+                })
+            }
+        }
+        opened.futureResult.whenFailure { [weak self, weak exchange] _ in
+            guard let self, let exchange else { return }
+            let reason = self.connectionError ?? self.verificationError
+                ?? (self.reachedSession ? .remoteFailure : self.closedParentError)
+            self.finish(exchange, .failure(reason))
+        }
+    }
+
+    private func cancel(_ exchange: Exchange) {
+        guard !exchange.finished else { return }
+        let waitingForChild = exchanges[exchange.id] != nil && exchange.child?.isActive != true
+        finish(exchange, .failure(CancellationError()))
+        if waitingForChild && exchanges.isEmpty { close(.connection) }
+    }
+
+    private var closedParentError: SavedSSHError {
+        if reachedSession { return .connection }
+        return verifiedHostKey ? .authentication : .hostKeyUnavailable
+    }
+
+    private func close(_ error: SavedSSHError) {
         loop.preconditionInEventLoop()
-        guard !finished else { return }
-        finished = true
-        timer?.cancel()
-        timer = nil
+        guard connectionError == nil else { return }
+        let reason = verificationError ?? error
+        connectionError = reason
         credential = nil
+        handler = nil
         let channel = parent
         parent = nil
-        result.completeWith(verificationError.map { .failure($0) } ?? outcome)
+        for exchange in Array(exchanges.values) { finish(exchange, .failure(reason)) }
         channel?.close(promise: nil)
+    }
+
+    private func finish(_ exchange: Exchange, _ outcome: Result<Data, any Error>) {
+        loop.preconditionInEventLoop()
+        guard !exchange.finished else { return }
+        exchange.finished = true
+        exchanges.removeValue(forKey: exchange.id)
+        exchange.timer?.cancel()
+        exchange.timer = nil
+        let child = exchange.child
+        exchange.child = nil
+        child?.close(promise: nil)
+        exchange.reply.completeWith(outcome)
     }
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
@@ -285,7 +423,7 @@ private final class SSHOperation: @unchecked Sendable,
 
     private func reject(_ error: SavedSSHError, via promise: EventLoopPromise<Void>) {
         verificationError = error
-        loop.execute { self.finish(.failure(error)) }
+        loop.execute { self.close(error) }
         promise.fail(error)
     }
 
@@ -296,9 +434,9 @@ private final class SSHOperation: @unchecked Sendable,
         loop.preconditionInEventLoop()
         let offer: NIOSSHUserAuthenticationOffer.Offer
         switch credential {
-        case .password(let password) where verifiedHostKey && !finished && availableMethods.contains(.password):
+        case .password(let password) where verifiedHostKey && connectionError == nil && availableMethods.contains(.password):
             offer = .password(.init(password: password))
-        case .phoneKey(let key) where verifiedHostKey && !finished && availableMethods.contains(.publicKey):
+        case .phoneKey(let key) where verifiedHostKey && connectionError == nil && availableMethods.contains(.publicKey):
             offer = .privateKey(.init(privateKey: key))
         default:
             nextChallengePromise.fail(SavedSSHError.authentication)
