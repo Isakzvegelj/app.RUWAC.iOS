@@ -97,7 +97,7 @@ def picker_reply(method, params):
     return None
 
 
-DASHBOARD_USERS = {"dashboard-live", "dashboard-replaced", "dashboard-reconnect"}
+DASHBOARD_USERS = {"dashboard-live", "dashboard-tabs", "dashboard-replaced", "dashboard-reconnect"}
 INTERACTIVE.update(DASHBOARD_USERS)
 
 
@@ -312,7 +312,9 @@ def discovery_reply(query, username, audit, terminal, threads=None):
         if username in DASHBOARD_USERS:
             assert method == "job.query"
             job = terminal.request(method, params, username, operation)
-            unchanged = username == "dashboard-live" or (username == "dashboard-reconnect" and terminal.jobs[username] % 2 == 1)
+            unchanged = username in {"dashboard-live", "dashboard-tabs"} or (
+                username == "dashboard-reconnect" and terminal.jobs[username] % 2 == 1
+            )
             job["foreground"]["command"] = "codex" if unchanged else "claude"
             return {"version": 0, "id": query["id"], "result": job}, 0
         if username not in INTERACTIVE:

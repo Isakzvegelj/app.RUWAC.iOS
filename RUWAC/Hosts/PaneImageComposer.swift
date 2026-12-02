@@ -65,6 +65,14 @@ struct PaneImageComposer: View {
                     Button("Choose from Files", systemImage: "folder") { browsingFiles = true }
                     PasteButton(supportedContentTypes: [.image], payloadAction: pasteImage)
                         .accessibilityIdentifier("paste-attachment-image")
+                    #if DEBUG && targetEnvironment(simulator)
+                    if let fixture = simulatorImageFixture {
+                        Button("Load Fixture Image") {
+                            let id = beginImport()
+                            finishImport(id, Result { try PanePNG.normalize(fixture) })
+                        }
+                    }
+                    #endif
                     if let image = selected {
                         Button("Review Attachment") { prepare(image) }
                         Button("Remove Image", role: .destructive) { selected = nil }
@@ -111,6 +119,15 @@ struct PaneImageComposer: View {
         }
         .onDisappear { cancel() }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var simulatorImageFixture: Data? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["RUWAC_UI_TEST_CATALOG"] != nil,
+              let base64 = environment["RUWAC_UI_TEST_ATTACHMENT"] else { return nil }
+        return Data(base64Encoded: base64)
+    }
+    #endif
 
     private func cancel() {
         work = nil

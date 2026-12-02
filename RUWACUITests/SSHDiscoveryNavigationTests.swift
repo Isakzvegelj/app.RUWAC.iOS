@@ -1,5 +1,3 @@
-import UIKit
-import UniformTypeIdentifiers
 import XCTest
 
 final class SSHDiscoveryNavigationTests: XCTestCase {
@@ -267,7 +265,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
     func testQueuedImageRequiresInspectingTheTerminalBeforeAnotherAttachment() throws {
         let fixture = try Fixture.read()
-        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "image-queued-ui")
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint,
+                                    username: "image-queued-ui", attachment: png)
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
         let session = app.buttons["SSH fixture session"]
@@ -282,14 +282,8 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let output = app.staticTexts["snapshot-output"]
         let previousCount = try XCTUnwrap(Int(output.label))
         attach.tap()
-        let png = try XCTUnwrap(Data(base64Encoded:
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="))
-        UIPasteboard.general.setItems([[UTType.png.identifier: png]],
-                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
-        let paste = app.buttons["paste-attachment-image"]
+        try tapWhenReady(app.buttons["Load Fixture Image"])
         let enabled = NSPredicate(format: "exists == true AND enabled == true")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: paste)], timeout: 12), .completed)
-        paste.tap()
         let review = app.buttons["Review Attachment"]
         XCTAssertTrue(review.waitForExistence(timeout: 12))
         review.tap()
@@ -460,7 +454,8 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
     @MainActor
     private func openSavedHost(fixture: Fixture, fingerprint: String, username: String,
-                               dictationTranscript: String? = nil, secondHost: Bool = false) throws -> XCUIApplication {
+                               dictationTranscript: String? = nil, secondHost: Bool = false,
+                               attachment: String? = nil) throws -> XCUIApplication {
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
             "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
@@ -477,6 +472,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
         app.launchEnvironment["RUWAC_UI_TEST_DICTATION_TRANSCRIPT"] = dictationTranscript
+        app.launchEnvironment["RUWAC_UI_TEST_ATTACHMENT"] = attachment
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
         app.launch()
         app.buttons["Import JSON"].tap()
