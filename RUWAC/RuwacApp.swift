@@ -101,35 +101,41 @@ private struct SnapshotView: View {
     let terminal: TerminalSelection
     let client: RuwacClient
     @State private var colors = true
+    @State private var fullscreen = false
+    @State private var following = true
 
     var body: some View {
         RemoteContent(loading: "Loading snapshot…", failure: "Couldn't Load Snapshot", retainDuringRefresh: true) {
             try await client.snapshot(of: terminal.pane, format: .ansi)
         } content: { snapshot, refresh in
-            SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, colors: $colors, refresh: refresh)
+            SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, colors: $colors,
+                                 fullscreen: $fullscreen, following: $following, refresh: refresh) { _ in
+                EmptyView()
+            }
         }
         .navigationTitle(terminal.title)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct SnapshotPresentation: View {
+struct SnapshotPresentation<Footer: View>: View {
     let title: String
     let snapshot: PaneSnapshot
     let isDemo: Bool
     @Binding var colors: Bool
+    @Binding var fullscreen: Bool
+    @Binding var following: Bool
     let refresh: () -> Void
     var statusOverride: LocalizedStringKey? = nil
     var canFollow = false
     var canRefreshFullscreen = true
     var openSessions: (() -> Void)? = nil
+    @ViewBuilder let footer: (Bool) -> Footer
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.connectionTabActive) private var tabActive
     @State private var reader = PaneReadAloud()
-    @State private var fullscreen = false
     @State private var openSessionsAfterFullscreen = false
-    @State private var following = true
 
     private var status: LocalizedStringKey {
         if snapshot.ended { return "Saved output · Read-only" }
@@ -144,7 +150,11 @@ struct SnapshotPresentation: View {
                 .font(.subheadline)
                 .padding()
             Divider()
-            SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest)
+            SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest,
+                               pauseFollowing: pauseFollowing)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !fullscreen { footer(false) }
         }
         .onDisappear { reader.stop() }
         .onChange(of: tabActive) { _, active in
@@ -177,7 +187,9 @@ struct SnapshotPresentation: View {
             openSessions?()
         }) {
             NavigationStack {
-                SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output", follows: followsLatest)
+                SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output",
+                                   follows: followsLatest, pauseFollowing: pauseFollowing)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { footer(true) }
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -213,6 +225,9 @@ struct SnapshotPresentation: View {
     }
 
     private var followsLatest: Bool { canFollow && following && !snapshot.ended }
+    private func pauseFollowing() {
+        if followsLatest { following = false }
+    }
 
     @ViewBuilder private func terminalOptions(_ output: TerminalOutput) -> some View {
         if reader.isReading {
@@ -228,7 +243,7 @@ struct SnapshotPresentation: View {
             colors.toggle()
         }
         if canFollow && !snapshot.ended {
-            Toggle("Follow latest output", isOn: $following)
+            Button(following ? "Pause following output" : "Follow output") { following.toggle() }
         }
     }
 }
@@ -238,6 +253,7 @@ private struct SnapshotOutputView: View {
     let colors: Bool
     let identifier: String
     let follows: Bool
+    let pauseFollowing: () -> Void
 
     var body: some View {
         if output.plainText.isEmpty {
@@ -255,6 +271,10 @@ private struct SnapshotOutputView: View {
                         Color.clear.frame(height: 1).id("snapshot-end")
                     }
                 }
+                .accessibilityIdentifier(identifier + "-scroll")
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { drag in
+                    if drag.translation.height > abs(drag.translation.width) { pauseFollowing() }
+                })
                 .onChange(of: output.plainText, initial: true) { _, _ in
                     if follows { reader.scrollTo("snapshot-end", anchor: .bottom) }
                 }

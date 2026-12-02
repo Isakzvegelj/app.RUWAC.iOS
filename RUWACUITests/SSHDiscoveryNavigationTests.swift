@@ -728,9 +728,54 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
 extension SSHDiscoveryNavigationTests {
     @MainActor
+    func testFullscreenDictationReviewsAndKeepsThePaneDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fullscreen-input",
+                                    dictationTranscript: "fullscreen draft")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        try tapWhenReady(pane)
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        let transcript = app.descendants(matching: .any).matching(identifier: "dictation-transcript").firstMatch
+        let review = app.buttons["Review draft"]
+        XCTAssertTrue(review.waitForExistence(timeout: 12))
+        XCTAssertFalse(draft.exists)
+        try tapWhenReady(app.buttons["Dictate on device"])
+        XCTAssertTrue(transcript.waitForExistence(timeout: 12))
+        XCTAssertEqual(transcript.value as? String, "fullscreen draft")
+        XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
+        try tapWhenReady(app.buttons["Add to Draft"])
+        let reviewed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "fullscreen draft"), object: draft)
+        XCTAssertEqual(XCTWaiter.wait(for: [reviewed], timeout: 12), .completed)
+
+        try tapWhenReady(app.buttons["Send to terminal"])
+        XCTAssertTrue(app.buttons["Paste and Send Enter"].waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Cancel"])
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "fullscreen draft")
+        try tapWhenReady(app.buttons["Hide draft"])
+        try tapWhenReady(review)
+        XCTAssertEqual(draft.value as? String, "fullscreen draft")
+        try tapWhenReady(app.buttons["Exit fullscreen"])
+        XCTAssertTrue(app.staticTexts["snapshot-output"].waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "fullscreen draft")
+
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+        try tapWhenReady(app.buttons["Review draft"])
+        try tapWhenReady(app.buttons["Send to terminal"])
+        try tapWhenReady(app.buttons["Paste and Send Enter"])
+        let output = app.staticTexts["fullscreen-snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Paste receipts 1\nEnter receipts 1"))
+    }
+
+    @MainActor
     func testManualRefreshUpdatesFullscreenWhileAutomaticRefreshIsPaused() throws {
         let fixture = try Fixture.read()
-        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "interactive")
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fullscreen-scroll")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
         let session = app.buttons["SSH fixture session"]
@@ -753,6 +798,11 @@ extension SSHDiscoveryNavigationTests {
         app.buttons["Fullscreen terminal"].tap()
         let output = app.staticTexts["fullscreen-snapshot-output"]
         XCTAssertTrue(waitForLabel(output, containing: "Live tick"))
+        let scroll = app.scrollViews["fullscreen-snapshot-output-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 12))
+        scroll.swipeDown()
+        try tapWhenReady(app.buttons["fullscreen-terminal-options"])
+        try tapWhenReady(app.buttons["Follow output"])
         let before = output.label
         let paused = app.staticTexts["Auto-refresh paused · Connected"].firstMatch
         XCTAssertTrue(paused.waitForExistence(timeout: 8))

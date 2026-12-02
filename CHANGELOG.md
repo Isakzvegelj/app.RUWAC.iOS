@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i2 - 2026-12-02 - ios
+- Review drafts, dictate, and use the existing reviewed send controls without leaving fullscreen. Scrolling back pauses automatic following for the selected pane.
+
 ## v0.2.17i1 - 2026-12-02 - ios
 - Port Android 0.2.17 terminal behavior with recent provider results, reviewed shell windows, shared Fedora package maintenance, and Apple on-device long-form dictation.
 - Move the exact foreground provider highlight and review the selected prompt before pressing Enter.

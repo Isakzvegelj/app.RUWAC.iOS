@@ -39,7 +39,7 @@ INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "thre
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
-INTERACTIVE.add("changed-folder")
+INTERACTIVE.update({"changed-folder", "fullscreen-scroll", "fullscreen-input"})
 LIMIT = 1024 * 1024
 SESSION_ID = "session_" + "1" * 32
 BUILD_WINDOW = "window_" + "1" * 32
@@ -444,6 +444,8 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             text = str(terminal.image_count(username))
         if pane == RUNNING_PANE and (username in INTERACTIVE or username == "refresh-ui"):
             text = terminal.capture(username)
+            if username == "fullscreen-scroll":
+                text = "\n".join(f"Historical terminal line {line}" for line in range(1, 91)) + "\n" + text
         format = params.get("format", "plain")
         if format == "ansi":
             text = "\033[32m" + text + "\033[0m"

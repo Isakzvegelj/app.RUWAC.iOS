@@ -11,6 +11,7 @@ final class SavedPaneMemory {
     var selectedImage: PanePNG?
     var attachingImage = false
     var colors = true
+    var following = true
     var live = true
     var deliveryNotice: String?
     var unconfirmedWindow = false
@@ -90,6 +91,8 @@ private struct SavedTerminalPaneView: View {
     @State private var transport: SavedSSHTransport?
     @State private var job: TerminalJob?
     @State private var showingAttachment = false
+    @State private var fullscreen = false
+    @State private var fullscreenDraft = false
     @State private var passwordPrompt = false
     @State private var showingThreads = false
     @State private var showingSessions = false
@@ -149,6 +152,10 @@ private struct SavedTerminalPaneView: View {
     }
 
     var body: some View {
+        terminalSheets(paneScreen, inFullscreen: false)
+    }
+
+    private var paneScreen: some View {
         paneContent
         .navigationTitle(terminal.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -213,6 +220,7 @@ private struct SavedTerminalPaneView: View {
             if !active {
                 suspendDictation()
                 drafting = false
+                fullscreen = false
                 showingThreads = false
                 job = nil
                 checkedOutputAvailable = false
@@ -235,22 +243,6 @@ private struct SavedTerminalPaneView: View {
             SSHPasswordSheet(host: host, connect: connect)
         }
         .sheet(isPresented: $showingSessions) { sessionsPicker }
-        .sheet(isPresented: $showingKeyPreferences) {
-            NavigationStack { TerminalKeyPreferences() }
-        }
-        .sheet(isPresented: $showingAttachment) {
-            if let route = memory.observedHost, !route.socket.isEmpty, let job, let transport {
-                NavigationStack {
-                    PaneImageComposer(host: route, session: session, pane: terminal.pane, paneTitle: terminal.title,
-                                      job: job, transport: transport,
-                                      selected: $memory.selectedImage, attaching: $memory.attachingImage) { reason in
-                        requireDraftInspection(reason.message)
-                    }
-                }
-            } else {
-                ContentUnavailableView("Reconnect to Attach an Image", systemImage: "network.slash")
-            }
-        }
         .sheet(isPresented: $showingThreads) {
             SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions)
         }
@@ -260,22 +252,17 @@ private struct SavedTerminalPaneView: View {
         } message: {
             Text("Open a blank window in \(session.name) on \(host.login). The current terminal and its draft stay open.")
         }
-        .confirmationDialog(proposed?.picker?.key == .enter ? "Choose this option?" : "Send to this terminal?",
-                            isPresented: $confirming, titleVisibility: .visible) {
+        .confirmationDialog(confirmationPrompt, isPresented: presentation($confirming, inFullscreen: false),
+                            titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
-            if let foreground = proposed?.target.foreground {
-                let process = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
-                let destination = foreground.cwd.map { process + "\n" + $0 } ?? process
-                if let picker = proposed?.picker {
-                    Text(verbatim: destination + "\n\n" + picker.title)
-                } else if let text = proposed?.input.draft {
-                    Text(verbatim: destination + "\n\n" + text)
-                } else {
-                    Text(verbatim: destination)
-                }
-            }
+            Text(verbatim: confirmationDetails)
+        }
+        .onChange(of: fullscreen) { _, enabled in
+            drafting = false
+            suspendDictation()
+            if !enabled { fullscreenDraft = false }
         }
     }
 
@@ -283,10 +270,11 @@ private struct SavedTerminalPaneView: View {
         ZStack {
             if let snapshot = memory.snapshot {
                 SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
+                                     fullscreen: $fullscreen, following: $memory.following,
                                      refresh: refresh, statusOverride: outputStatus, canFollow: true,
-                                     canRefreshFullscreen: transport != nil,
-                                     openSessions: openSessionsAction)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { controls }
+                                     canRefreshFullscreen: transport != nil, openSessions: openSessionsAction) { inFullscreen in
+                    terminalFooter(inFullscreen: inFullscreen)
+                }
             } else if transport != nil {
                 ProgressView("Loading Pane Output…")
             } else {
@@ -322,10 +310,7 @@ private struct SavedTerminalPaneView: View {
     private var dictationControls: some View {
         switch dictation.phase {
         case .idle where dictation.transcript.isEmpty:
-            Button("Dictate on device", systemImage: "mic") {
-                dictationNotice = nil
-                transcriptReview = UUID()
-            }
+            Button("Dictate on device", systemImage: "mic", action: beginDictation)
             .disabled(!canReviewDictation)
         case .idle:
             Button("Add to Draft", systemImage: "text.append") {
@@ -359,6 +344,11 @@ private struct SavedTerminalPaneView: View {
             Text(issue).font(.footnote).foregroundStyle(.secondary)
         }
         if let dictationNotice { Text(dictationNotice).font(.footnote) }
+    }
+
+    private func beginDictation() {
+        dictationNotice = nil
+        transcriptReview = UUID()
     }
 
     private func suspendDictation() {
@@ -402,13 +392,84 @@ private struct SavedTerminalPaneView: View {
         return "Paste and Send Enter"
     }
 
+    private var confirmationPrompt: String {
+        proposed?.picker?.key == .enter ? "Choose this option?" : "Send to this terminal?"
+    }
+
+    private var confirmationDetails: String {
+        guard let proposed, let foreground = proposed.target.foreground else { return "" }
+        let process = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
+        let destination = foreground.cwd.map { process + "\n" + $0 } ?? process
+        let text = proposed.picker?.title ?? proposed.input.draft
+        return text.map { destination + "\n\n" + $0 } ?? destination
+    }
+
     private var outputStatus: LocalizedStringKey {
         if transport == nil { return "Disconnected · Last output" }
         if job?.acceptsInput == true { return memory.live ? "Live output · Connected" : "Auto-refresh paused · Connected" }
         return "Live snapshot · Read-only"
     }
 
-    private var controls: some View {
+    private func presentation(_ value: Binding<Bool>, inFullscreen: Bool) -> Binding<Bool> {
+        Binding {
+            fullscreen == inFullscreen && value.wrappedValue
+        } set: { update in
+            if fullscreen == inFullscreen { value.wrappedValue = update }
+        }
+    }
+
+    private func terminalSheets<Content: View>(_ content: Content, inFullscreen: Bool) -> some View {
+        content
+        .sheet(isPresented: presentation($showingKeyPreferences, inFullscreen: inFullscreen)) {
+            NavigationStack { TerminalKeyPreferences() }
+        }
+        .sheet(isPresented: presentation($showingAttachment, inFullscreen: inFullscreen)) {
+            if let route = memory.observedHost, !route.socket.isEmpty, let job, let transport {
+                NavigationStack {
+                    PaneImageComposer(host: route, session: session, pane: terminal.pane, paneTitle: terminal.title,
+                                      job: job, transport: transport,
+                                      selected: $memory.selectedImage, attaching: $memory.attachingImage) { reason in
+                        requireDraftInspection(reason.message)
+                    }
+                }
+            } else {
+                ContentUnavailableView("Reconnect to Attach an Image", systemImage: "network.slash")
+            }
+        }
+    }
+
+    @ViewBuilder private func terminalFooter(inFullscreen: Bool) -> some View {
+        if inFullscreen {
+            terminalSheets(controls(inFullscreen: true), inFullscreen: true)
+                .sheet(isPresented: presentation($confirming, inFullscreen: true), onDismiss: { proposed = nil }) {
+                    NavigationStack {
+                        ScrollView {
+                            Text(verbatim: confirmationDetails)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                        }
+                        .navigationTitle(confirmationPrompt)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { confirming = false }
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(confirmationTitle) {
+                                    confirmSend()
+                                    confirming = false
+                                }
+                                .disabled(!inputEnabled || job != proposed?.target)
+                            }
+                        }
+                    }
+                }
+        } else {
+            controls(inFullscreen: false)
+        }
+    }
+
+    private func controls(inFullscreen: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary)
@@ -422,30 +483,55 @@ private struct SavedTerminalPaneView: View {
             if memory.unconfirmedWindow && windowRequest == nil {
                 Button("I checked Sessions") { memory.unconfirmedWindow = false; windowNote = nil }
             }
-            HStack {
-                Menu("Windows", systemImage: "rectangle.on.rectangle") {
-                    Button("Next Window") { requestWindow(.next) }
-                    Button("New Window") { confirmingWindow = true }
-                        .disabled(memory.unconfirmedWindow)
-                }
-                .labelStyle(.iconOnly)
-                .disabled(!canPickSession || memory.observedHost?.socket.isEmpty != false)
-                Button("Sessions", systemImage: "rectangle.stack", action: showSessions)
-                    .disabled(!canPickSession)
-                    .accessibilityIdentifier("terminal-sessions")
-                if memory.snapshot?.ended == false {
-                    Toggle("Auto-refresh output", isOn: $memory.live)
-                        .font(.footnote)
-                        .onChange(of: memory.live) { _, _ in refresh() }
+            if !inFullscreen {
+                HStack {
+                    Menu("Windows", systemImage: "rectangle.on.rectangle") {
+                        Button("Next Window") { requestWindow(.next) }
+                        Button("New Window") { confirmingWindow = true }
+                            .disabled(memory.unconfirmedWindow)
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(!canPickSession || memory.observedHost?.socket.isEmpty != false)
+                    Button("Sessions", systemImage: "rectangle.stack", action: showSessions)
+                        .disabled(!canPickSession)
+                        .accessibilityIdentifier("terminal-sessions")
+                    if memory.snapshot?.ended == false {
+                        Toggle("Auto-refresh output", isOn: $memory.live)
+                            .font(.footnote)
+                            .onChange(of: memory.live) { _, _ in refresh() }
+                    }
                 }
             }
-            if memory.snapshot?.ended == false {
+            if inFullscreen && memory.snapshot?.ended == false && !fullscreenDraft &&
+               (job?.acceptsInput == true || !memory.draft.isEmpty || !dictation.transcript.isEmpty) {
+                HStack {
+                    Button("Review draft", systemImage: "square.and.pencil") { fullscreenDraft = true }
+                    if dictation.phase == .idle && dictation.transcript.isEmpty {
+                        Button("Dictate on device", systemImage: "mic") {
+                            fullscreenDraft = true
+                            beginDictation()
+                        }
+                        .disabled(!canReviewDictation)
+                    }
+                }
+            }
+            if memory.snapshot?.ended == false && (!inFullscreen || fullscreenDraft) {
+                if inFullscreen {
+                    Button("Hide draft", systemImage: "keyboard.chevron.compact.down") {
+                        drafting = false
+                        suspendDictation()
+                        fullscreenDraft = false
+                    }
+                }
                 pickerControls
                 if job?.acceptsInput == true || !memory.draft.isEmpty || !dictation.transcript.isEmpty || dictation.phase != .idle {
                     TextField("Terminal input", text: $memory.draft, axis: .vertical)
                         .focused($drafting)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded { drafting = true })
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .disabled(pending != nil)
