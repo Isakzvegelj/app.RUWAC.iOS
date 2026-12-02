@@ -94,12 +94,12 @@ struct SavedThreadClient {
         return page
     }
 
-    func resume(_ thread: SavedThread, provider: ThreadProvider) async throws -> ResumedThread {
+    func resume(_ thread: SavedThread, provider: ThreadProvider, socket: String? = nil) async throws -> ResumedThread {
         guard thread.canResume, UUID(uuidString: thread.id) != nil else { throw SavedThreadError.invalidRequest }
         let host = transport.host
         let result: ResumedThread = try await request(.init(action: .resume, provider: provider, threadID: thread.id,
                                                             folder: thread.folder, folderIdentity: thread.folderIdentity,
-                                                            executable: host.executable, socket: host.socket))
+                                                            executable: host.executable, socket: socket ?? host.socket))
         guard result.sessionID.wholeMatch(of: /session_[0-9a-fA-F]{32}/) != nil,
               result.paneID.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else { throw WireError.invalidReply }
         return result

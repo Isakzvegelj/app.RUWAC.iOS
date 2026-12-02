@@ -18,6 +18,7 @@ struct SavedThreadsView: View {
     @State private var enteringPassword = false
     @State private var lookup: Lookup?
     @State private var pending: Resume?
+    @State private var reviewing: Review?
     @State private var selected: Resume?
     @State private var confirmResume = false
     @State private var destination: Destination?
@@ -32,13 +33,21 @@ struct SavedThreadsView: View {
         let showInternal: Bool
     }
 
-    private struct Resume: Identifiable {
+    private struct Review: Identifiable {
         let id = UUID()
         let provider: ThreadProvider
         let thread: SavedThread
     }
 
+    private struct Resume: Identifiable {
+        let id = UUID()
+        let provider: ThreadProvider
+        let thread: SavedThread
+        let host: SavedHost
+    }
+
     private struct Destination: Hashable {
+        let host: SavedHost
         let session: RuwacSession
         let selection: TerminalSelection
     }
@@ -57,6 +66,7 @@ struct SavedThreadsView: View {
                 if resumeUncertain {
                     Button("Close and Check Sessions", action: { dismiss() })
                 }
+                if reviewing != nil { ProgressView("Checking RUWAC connection…") }
                 if pending != nil { ProgressView("Opening Thread…") }
                 if rows.isEmpty && searched && lookup == nil && failure == nil {
                     ContentUnavailableView("No Matching Threads", systemImage: "magnifyingglass")
@@ -64,7 +74,7 @@ struct SavedThreadsView: View {
                 ForEach(rows, content: threadRow)
                 if let nextOffset {
                     Button("More Threads") { search(offset: nextOffset) }
-                        .disabled(lookup != nil || pending != nil)
+                        .disabled(lookup != nil || reviewing != nil || pending != nil)
                 }
                 if let warning { Text(warning).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -73,7 +83,7 @@ struct SavedThreadsView: View {
             .toolbar { closeButton }
             .navigationDestination(item: $destination) { target in
                 SavedPaneOutputView(host: host, access: access, session: target.session, terminal: target.selection,
-                                    showsThreads: false)
+                                    showsThreads: false, initialRoute: target.host)
                     .toolbar { closeButton }
             }
         }
@@ -87,6 +97,10 @@ struct SavedThreadsView: View {
         .task(id: lookup?.id) {
             guard let lookup, let transport else { return }
             await load(lookup, using: transport)
+        }
+        .task(id: reviewing?.id) {
+            guard let reviewing, let transport else { return }
+            await prepare(reviewing, using: transport)
         }
         .task(id: pending?.id) {
             guard let pending, let transport else { return }
@@ -106,7 +120,13 @@ struct SavedThreadsView: View {
             }
             Button("Cancel", role: .cancel) { selected = nil }
         } message: { selection in
-            Text("\(selection.thread.displayTitle)\n\(selection.thread.folder)\n\nRUWAC opens or reuses a separate terminal on \(host.name).")
+            let folder = selection.thread.folder
+            let title = selection.thread.displayTitle
+            if selection.host.socket.isEmpty {
+                Text("\(title)\n\(folder)\n\nRUWAC opens or reuses a separate terminal on \(host.name).")
+            } else {
+                Text("\(title)\n\(folder)\n\nRUWAC opens or reuses a terminal on \(host.name) using \(selection.host.socket).")
+            }
         }
     }
 
@@ -151,13 +171,12 @@ struct SavedThreadsView: View {
         } header: {
             Text(verbatim: host.name)
         }
-        .disabled(pending != nil)
+        .disabled(pending != nil || reviewing != nil)
     }
 
     private func threadRow(_ thread: SavedThread) -> some View {
         Button {
-            selected = Resume(provider: provider, thread: thread)
-            confirmResume = true
+            reviewing = Review(provider: provider, thread: thread)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.displayTitle).font(.headline)
@@ -181,7 +200,7 @@ struct SavedThreadsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("saved-thread-" + thread.id)
-        .disabled(!thread.canResume || pending != nil || resumeUncertain)
+        .disabled(!thread.canResume || reviewing != nil || pending != nil || resumeUncertain)
     }
 
     private func connect() {
@@ -243,13 +262,27 @@ struct SavedThreadsView: View {
         }
     }
 
+    private func prepare(_ review: Review, using transport: SavedSSHTransport) async {
+        defer { if reviewing?.id == review.id { reviewing = nil } }
+        failure = nil
+        do {
+            let route = try await transport.resolvedPaneHost()
+            try Task.checkCancellation()
+            guard reviewing?.id == review.id, review.provider == provider, rows.contains(review.thread) else { return }
+            selected = Resume(provider: review.provider, thread: review.thread, host: route)
+            confirmResume = true
+        } catch {
+            if !Task.isCancelled, reviewing?.id == review.id { failure = error.localizedDescription }
+        }
+    }
+
     private func resume(_ operation: Resume, using transport: SavedSSHTransport) async {
         defer { pending = nil }
         failure = nil
         do {
             let receipt = try await SavedThreadClient(transport: transport)
-                .resume(operation.thread, provider: operation.provider)
-            let client = RuwacClient(transport: transport)
+                .resume(operation.thread, provider: operation.provider, socket: operation.host.socket)
+            let client = RuwacClient(transport: SavedSSHTransport.PaneChannel(session: transport, socket: operation.host.socket))
             guard let session = try await client.sessions().first(where: { $0.id == receipt.sessionID }) else {
                 throw SavedThreadError.terminalUnavailable
             }
@@ -259,7 +292,7 @@ struct SavedThreadsView: View {
             }
             try Task.checkCancellation()
             destination = Destination(
-                session: session, selection: TerminalSelection(pane: pane, title: operation.thread.displayTitle)
+                host: operation.host, session: session, selection: TerminalSelection(pane: pane, title: operation.thread.displayTitle)
             )
         } catch let refusal as ThreadRefusal where refusal.code != "UNCONFIRMED" {
             failure = refusal.localizedDescription

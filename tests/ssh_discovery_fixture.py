@@ -132,10 +132,16 @@ class Fixture(paramiko.ServerInterface):
         is_thread_command = thread_fixture is not None and command == thread_fixture.command
         event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
         accepted = command == COMMAND or is_thread_command or event_id is not None
+        is_route_probe = False
+        if not accepted and thread_fixture is not None:
+            route_probe = (br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else """
+                           + f"exec '{EXECUTABLE}' engine status --json; fi".encode())
+            is_route_probe = command == route_probe
+            accepted = is_route_probe
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             with self.command_ready:
-                self.commands[channel.get_id()] = (is_thread_command, event_id)
+                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe)
                 self.command_ready.notify_all()
         return accepted
 
@@ -312,7 +318,7 @@ def serve_channel(channel, fixture, audit, terminal):
                 channel_id = channel.get_id()
                 if not fixture.command_ready.wait_for(lambda: channel_id in fixture.commands, timeout=5):
                     return
-                is_thread_command, event_id = fixture.commands.pop(channel_id)
+                is_thread_command, event_id, is_route_probe = fixture.commands.pop(channel_id)
             if event_id is not None:
                 terminal.stream_events(channel, event_id)
                 return
@@ -321,6 +327,11 @@ def serve_channel(channel, fixture, audit, terminal):
                 body = incoming.read(LIMIT + 1)
             assert len(body) <= LIMIT
             threads = fixture.thread_fixtures.get(fixture.username)
+            if is_route_probe:
+                assert not body
+                channel.sendall(SOCKET.encode() + bytes(1) + b"\n")
+                channel.send_exit_status(0)
+                return
             query = json.loads(body)
             if is_thread_command:
                 assert threads is not None and len(body) <= 16_384

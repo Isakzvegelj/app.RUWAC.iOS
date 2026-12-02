@@ -21,13 +21,15 @@ struct SavedPaneOutputView: View {
     @State private var inventory = SavedTerminalInventory()
 
     init(host: SavedHost, access: SavedHostAccess, session: RuwacSession, terminal: TerminalSelection,
-         showsThreads: Bool = true) {
+         showsThreads: Bool = true, initialRoute: SavedHost? = nil) {
         self.host = host
         self.access = access
         self.showsThreads = showsThreads
         let initial = SavedTerminalDestination(session: session, terminal: terminal)
         _active = State(initialValue: initial)
-        _memories = State(initialValue: [initial.id: SavedPaneMemory()])
+        let memory = SavedPaneMemory()
+        memory.observedHost = initialRoute
+        _memories = State(initialValue: [initial.id: memory])
     }
 
     var body: some View {
