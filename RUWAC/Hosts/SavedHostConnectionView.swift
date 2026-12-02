@@ -7,14 +7,21 @@ struct SavedHostConnectionView: View {
         let transport: SavedSSHTransport?
     }
 
+    private struct Enrollment: Identifiable {
+        let id = UUID()
+        let key: NIOSSHPrivateKey
+        let transport: SavedSSHTransport
+    }
+
     private enum Sheet: Identifiable {
-        case password, fingerprint(String), publicKey(String)
+        case password, fingerprint(String), publicKey(String), enrollKey(NIOSSHPrivateKey)
 
         var id: Int {
             switch self {
             case .password: 0
             case .fingerprint: 1
             case .publicKey: 2
+            case .enrollKey: 3
             }
         }
     }
@@ -29,6 +36,7 @@ struct SavedHostConnectionView: View {
     @Environment(\.scenePhase) private var scenePhase
     private var access: SavedHostAccess { workspace.access }
     @State private var request: Request?
+    @State private var enrollment: Enrollment?
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
     @State private var failure: String?
@@ -43,7 +51,7 @@ struct SavedHostConnectionView: View {
                     Button("Cancel Discovery") { request = nil }
                 } else {
                     Button(sessions == nil ? "Discover Sessions" : "Refresh Sessions", action: discover)
-                        .disabled(host.username.isEmpty)
+                        .disabled(host.username.isEmpty || enrollment != nil)
                 }
                 if host.username.isEmpty {
                     Text("Set an SSH username to discover sessions.")
@@ -81,12 +89,20 @@ struct SavedHostConnectionView: View {
                 }
                 if host.auth == .phoneKey {
                     Button("Show Phone SSH Key", action: showPublicKey)
-                } else if passwordSaved {
-                    Button("Forget Saved Password", systemImage: "key.slash", role: .destructive) {
-                        do {
-                            try SavedHostPassword.forget(host)
-                            passwordSaved = false
-                        } catch { failure = error.localizedDescription }
+                } else {
+                    if enrollment != nil {
+                        ProgressView("Installing and verifying the phone key…")
+                    } else {
+                        Button("Enroll Phone SSH Key", systemImage: "key", action: reviewKeyEnrollment)
+                            .disabled(request != nil || !SavedHostPassword.canStore(host))
+                    }
+                    if passwordSaved {
+                        Button("Forget Saved Password", systemImage: "key.slash", role: .destructive) {
+                            do {
+                                try SavedHostPassword.forget(host)
+                                passwordSaved = false
+                            } catch { failure = error.localizedDescription }
+                        }
                     }
                 }
             }
@@ -116,6 +132,10 @@ struct SavedHostConnectionView: View {
         }
         .navigationDestination(for: RuwacSession.self) { session in
             SavedSessionInventoryView(host: host, workspace: workspace, session: session, tabActions: tabActions)
+        }
+        .task(id: enrollment?.id) {
+            guard let enrollment else { return }
+            await installKey(enrollment)
         }
         .task(id: request?.id) {
             guard let request else { return }
@@ -149,6 +169,13 @@ struct SavedHostConnectionView: View {
                         self.sheet = nil
                         failure = error.localizedDescription
                     }
+                }
+            case .enrollKey(let key):
+                EnrollPhoneKeySheet(host: host, key: key) { password in
+                    guard scenePhase == .active, enrollment == nil else { return }
+                    failure = nil
+                    let transport = SavedSSHTransport(host: host, credential: .password(password))
+                    enrollment = Enrollment(key: key, transport: transport)
                 }
             case .publicKey(let key):
                 NavigationStack {
@@ -186,6 +213,29 @@ struct SavedHostConnectionView: View {
         failure = nil
         sessions = nil
         request = Request(transport: transport)
+    }
+
+    private func reviewKeyEnrollment() {
+        do { sheet = .enrollKey(try PhoneSSHKey.load()) }
+        catch { failure = error.localizedDescription }
+    }
+
+    private func installKey(_ operation: Enrollment) async {
+        defer {
+            operation.transport.disconnect()
+            if enrollment?.id == operation.id { enrollment = nil }
+        }
+        do {
+            try await operation.transport.enrollPhoneKey(operation.key)
+            try Task.checkCancellation()
+            guard enrollment?.id == operation.id else { return }
+            var updated = host
+            updated.auth = .phoneKey
+            try catalog.update(updated, replacing: host)
+            access.disconnect()
+        } catch {
+            if !Task.isCancelled, enrollment?.id == operation.id { failure = error.localizedDescription }
+        }
     }
 
     private func showPublicKey() {

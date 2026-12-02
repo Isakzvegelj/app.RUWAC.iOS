@@ -49,6 +49,20 @@ enum SSHCredential: Sendable {
     case phoneKey(NIOSSHPrivateKey)
 }
 
+enum PhoneKeyEnrollmentError: LocalizedError {
+    case unverifiedHost, helperUnavailable, invalidPublicKey, unconfirmedInstall, unconfirmedLogin
+
+    var errorDescription: String? {
+        switch self {
+        case .unverifiedHost: "Verify this password-authenticated SSH host before enrolling a key."
+        case .helperUnavailable: "The phone key enrollment helper is unavailable."
+        case .invalidPublicKey: "The device didn’t return a valid Ed25519 public key."
+        case .unconfirmedInstall: "The host didn’t confirm the key installation. Check authorized_keys before trying again."
+        case .unconfirmedLogin: "The key may be installed, but the host didn’t accept a separate key login."
+        }
+    }
+}
+
 typealias SSHAuthenticationFeedback = @Sendable (Result<Void, SavedSSHError>) -> Void
 
 final class SavedSSHTransport: RuwacTransport {
@@ -133,6 +147,33 @@ final class SavedSSHTransport: RuwacTransport {
                                             timeout: .seconds(60))
         } catch SavedSSHError.commandUnavailable {
             throw SavedThreadError.pythonUnavailable
+        }
+    }
+
+    func enrollPhoneKey(_ key: NIOSSHPrivateKey) async throws {
+        try host.validate(requireUsername: true)
+        guard host.auth == .password, !host.fingerprint.isEmpty else { throw PhoneKeyEnrollmentError.unverifiedHost }
+        let url = Bundle.main.url(forResource: "enroll-phone-key", withExtension: "py")
+        guard let url else { throw PhoneKeyEnrollmentError.helperUnavailable }
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let publicKey = String(openSSHPublicKey: key.publicKey)
+        guard publicKey.wholeMatch(of: /ssh-ed25519 [A-Za-z0-9+\/]{68}/) != nil else {
+            throw PhoneKeyEnrollmentError.invalidPublicKey
+        }
+        let output = try await connection.run(input: Data("\(publicKey) RUWAC\n".utf8),
+                                              command: "exec python3 -c " + shellQuote(source), timeout: .seconds(30))
+        guard output == Data("added\n".utf8) || output == Data("present\n".utf8) else {
+            throw PhoneKeyEnrollmentError.unconfirmedInstall
+        }
+        var enrolledHost = host
+        enrolledHost.auth = .phoneKey
+        let verification = SavedSSHTransport(host: enrolledHost, credential: .phoneKey(key))
+        defer { verification.disconnect() }
+        do {
+            let proof = try await verification.connection.run(input: Data(), command: "printf 'RUWAC_KEY_VERIFIED\\n'")
+            guard proof == Data("RUWAC_KEY_VERIFIED\n".utf8) else { throw PhoneKeyEnrollmentError.unconfirmedLogin }
+        } catch {
+            throw PhoneKeyEnrollmentError.unconfirmedLogin
         }
     }
 
