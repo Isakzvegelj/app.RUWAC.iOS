@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import NIOSSH
 import XCTest
 @testable import RUWAC
 
@@ -9,12 +11,33 @@ final class SavedHostPasswordTests: XCTestCase {
         let password: String
     }
 
+    private func fixture() throws -> Fixture {
+        guard let raw = ProcessInfo.processInfo.environment["RUWAC_SSH_FIXTURE"] else {
+            throw XCTSkip("Start the isolated SSH fixture to test saved credentials.")
+        }
+        return try JSONDecoder().decode(Fixture.self, from: Data(raw.utf8))
+    }
+
+    func testPhoneKeyEnrollmentIsIdempotentAndProvesSeparatePinnedLogin() async throws {
+        let fixture = try fixture()
+        var host = SavedHost(name: "Pinned phone key fixture", hostname: "127.0.0.1",
+                             port: fixture.port, username: "enroll-phone-key", fingerprint: fixture.fingerprint,
+                             executable: "/fixture/ruwac", socket: "/fixture/socket path")
+        let key = NIOSSHPrivateKey(ed25519Key: Curve25519.Signing.PrivateKey())
+        let credential = SSHCredential.password(fixture.password)
+        let install = SavedSSHTransport(host: host, credential: credential)
+        defer { install.disconnect() }
+        try await install.enrollPhoneKey(key)
+        try await install.enrollPhoneKey(key)
+        host.auth = .phoneKey
+        let separate = SavedSSHTransport(host: host, credential: .phoneKey(key))
+        let sessions = try await RuwacClient(transport: separate).sessions()
+        XCTAssertEqual(sessions.map(\.name), ["SSH fixture session"])
+    }
+
     @MainActor
     func testPasswordRequiresPinnedAuthenticationAndStaysScopedToItsHost() async throws {
-        guard let raw = ProcessInfo.processInfo.environment["RUWAC_SSH_FIXTURE"] else {
-            throw XCTSkip("Start the isolated SSH fixture to test saved passwords.")
-        }
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(raw.utf8))
+        let fixture = try fixture()
         var host = SavedHost(name: "Pinned password fixture", hostname: "127.0.0.1",
                              port: fixture.port, username: "fixture", fingerprint: fixture.fingerprint,
                              executable: "/fixture/ruwac", socket: "/fixture/socket path")

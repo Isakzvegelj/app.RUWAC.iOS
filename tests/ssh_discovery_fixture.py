@@ -21,6 +21,7 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from relay_frames import event_frame, relay_request
+from importlib.util import module_from_spec, spec_from_file_location
 from thread_daemon_fixture import ThreadFixture
 from live_ssh_pty import read_pty_request, reviewed_input_request
 
@@ -97,15 +98,23 @@ def picker_reply(method, params):
     return None
 
 
+PHONE_KEY_HELPER = Path(__file__).resolve().parents[1] / "RUWAC/Resources/enroll-phone-key.py"
+PHONE_KEY_ENROLL = (b"exec python3 -c '" + PHONE_KEY_HELPER.read_bytes().replace(b"'", b"'\\''") + b"'"
+                    if PHONE_KEY_HELPER.is_file() else None)
+PHONE_KEY_VERIFY = b"printf 'RUWAC_KEY_VERIFIED\\n'"
+PHONE_KEY_ACCOUNT = "enroll-phone-key"
+
+
 DASHBOARD_USERS = {"dashboard-live", "dashboard-tabs", "dashboard-replaced", "dashboard-reconnect"}
 INTERACTIVE.update(DASHBOARD_USERS)
 
 
 class Fixture(paramiko.ServerInterface):
-    def __init__(self, password, authorized_key, audit, thread_fixtures):
+    def __init__(self, password, authorized_key, audit, thread_fixtures, key_home):
         self.image_command = None
         self.password = password
         self.authorized_key = authorized_key
+        self.key_home = key_home
         self.audit = audit
         self.username = ""
         self.thread_fixtures = thread_fixtures
@@ -118,6 +127,8 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch"} | INTERACTIVE | IMAGE_USERS
+        if username == PHONE_KEY_ACCOUNT:
+            allowed = self.key_home is not None
         if username == "live-paste":
             allowed = REVIEWED_PANE is not None
         if username == "live-pty":
@@ -130,6 +141,12 @@ class Fixture(paramiko.ServerInterface):
 
     def check_auth_publickey(self, username, key):
         accepted = username == USERNAME and self.authorized_key == key.get_base64()
+        if username == PHONE_KEY_ACCOUNT and self.key_home is not None:
+            authorized_file = self.key_home / ".ssh/authorized_keys"
+            accepted = authorized_file.is_file() and any(
+                entry.split()[:2] == ["ssh-ed25519", key.get_base64()]
+                for entry in authorized_file.read_text().splitlines()
+            )
         self.audit("publickey", username=username, accepted=accepted)
         if accepted:
             self.username = username
@@ -146,7 +163,8 @@ class Fixture(paramiko.ServerInterface):
         thread_fixture = self.thread_fixtures.get(self.username)
         is_thread_command = thread_fixture is not None and command == thread_fixture.command
         event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
-        accepted = command == COMMAND or is_thread_command or event_id is not None or image_command is not None
+        key_command = command if self.username == PHONE_KEY_ACCOUNT and command in {PHONE_KEY_ENROLL, PHONE_KEY_VERIFY} else None
+        accepted = command == COMMAND or is_thread_command or event_id is not None or image_command is not None or key_command is not None
         is_route_probe = False
         if not accepted and thread_fixture is not None:
             route_probe = (br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else """
@@ -156,7 +174,7 @@ class Fixture(paramiko.ServerInterface):
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             with self.command_ready:
-                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe, image_command)
+                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe, image_command, key_command)
                 self.command_ready.notify_all()
         return accepted
 
@@ -398,7 +416,7 @@ def serve_channel(channel, fixture, audit, terminal):
                 channel_id = channel.get_id()
                 if not fixture.command_ready.wait_for(lambda: channel_id in fixture.commands, timeout=5):
                     return
-                is_thread_command, event_id, is_route_probe, image_command = fixture.commands.pop(channel_id)
+                is_thread_command, event_id, is_route_probe, image_command, key_command = fixture.commands.pop(channel_id)
             if event_id is not None:
                 terminal.stream_events(channel, event_id)
                 return
@@ -407,6 +425,22 @@ def serve_channel(channel, fixture, audit, terminal):
             with channel.makefile("rb") as incoming:
                 body = incoming.read(limit + 1)
             assert len(body) <= limit
+            if key_command is not None:
+                if key_command == PHONE_KEY_VERIFY:
+                    assert not body
+                    output = b"RUWAC_KEY_VERIFIED\n"
+                else:
+                    parsed = re.fullmatch(rb"ssh-ed25519 ([A-Za-z0-9+/]{68}) RUWAC\n", body)
+                    assert parsed and fixture.key_home is not None
+                    spec = spec_from_file_location("phone_key_enrollment", PHONE_KEY_HELPER)
+                    module = module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    outcome = module.authorize(fixture.key_home, parsed.group(1))
+                    audit("phone_key_enrollment", username=fixture.username, outcome=outcome)
+                    output = (outcome + "\n").encode()
+                channel.sendall(output)
+                channel.send_exit_status(0)
+                return
             if image_command == IMAGE_ROUTE:
                 assert not body
                 output = json.dumps({"version": 0, "result": {"machine": {"route_for_new_sessions": SOCKET}}}).encode()
@@ -475,11 +509,11 @@ def serve_channel(channel, fixture, audit, terminal):
         audit("invalid_request")
 
 
-def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures):
+def serve(client, host_key, password, authorized_key, audit, terminal, thread_fixtures, key_home):
     transport = paramiko.Transport(client)
     try:
         transport.add_server_key(host_key)
-        fixture = Fixture(password, authorized_key, audit, thread_fixtures)
+        fixture = Fixture(password, authorized_key, audit, thread_fixtures, key_home)
         transport.start_server(server=fixture)
         while transport.is_active():
             channel = transport.accept(1)
@@ -528,6 +562,8 @@ def main():
     fingerprint = base64.b64encode(hashlib.sha256(host_key.asbytes()).digest()).decode().rstrip("=")
     log_lock = threading.Lock()
     terminal = Terminal()
+    key_home = args.state / "phone-key-account"
+    key_home.mkdir(mode=0o700)
     thread_fixtures = {name: ThreadFixture(args.state / name) for name in ("threads", "threads-ui", "threads-loss")}
 
     def audit(event, **details):
@@ -549,7 +585,7 @@ def main():
         while True:
             client, _ = listener.accept()
             threading.Thread(
-                target=serve, args=(client, host_key, password, authorized_key, audit, terminal, thread_fixtures), daemon=True
+                target=serve, args=(client, host_key, password, authorized_key, audit, terminal, thread_fixtures, key_home), daemon=True
             ).start()
 
 
