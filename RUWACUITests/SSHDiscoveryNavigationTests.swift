@@ -369,6 +369,41 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
     #if targetEnvironment(simulator)
     @MainActor
+    func testConfirmedImageAndTextSendToTheReviewedPane() throws {
+        let fixture = try Fixture.read()
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint,
+                                    username: "image-submit-ui", attachment: png)
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        let output = app.staticTexts["snapshot-output"]
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("reviewed image and text")
+
+        try tapWhenReady(app.buttons["Attach Image"])
+        try tapWhenReady(app.buttons["Load Fixture Image"])
+        try tapWhenReady(app.navigationBars["Attach Image"].buttons["Review Attachment"])
+        let use = app.buttons["Use PNG in Draft"]
+        for _ in 0..<2 where !use.isHittable { app.swipeUp() }
+        try tapWhenReady(use)
+        XCTAssertTrue(output.label.contains("Image receipts 0"))
+        try tapWhenReady(app.buttons["Send to terminal"])
+        let approval = app.buttons["Attach PNG, Paste and Send Enter"]
+        XCTAssertTrue(approval.waitForExistence(timeout: 8))
+        XCTAssertTrue(output.label.contains("Paste receipts 0"))
+        XCTAssertTrue(output.label.contains("Enter receipts 0"))
+        try tapWhenReady(approval)
+
+        XCTAssertTrue(waitForLabel(output, containing: "Image receipts 1"))
+        XCTAssertTrue(waitForLabel(output, containing: "Paste receipts 1"))
+        XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
+        XCTAssertFalse(app.staticTexts["1 × 1 PNG ready"].exists)
+    }
+
+    @MainActor
     func testQueuedImageRequiresInspectingTheTerminalBeforeAnotherAttachment() throws {
         let fixture = try Fixture.read()
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP478DwHwAFwAI/Ko64jQAAAABJRU5ErkJggg=="
@@ -391,9 +426,20 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try tapWhenReady(app.buttons["Load Fixture Image"])
         let enabled = NSPredicate(format: "exists == true AND enabled == true")
         try tapWhenReady(app.navigationBars["Attach Image"].buttons["Review Attachment"])
-        let confirm = app.buttons["Attach PNG"]
-        for _ in 0..<2 where !confirm.isHittable { app.swipeUp() }
-        try tapWhenReady(confirm)
+        let use = app.buttons["Use PNG in Draft"]
+        for _ in 0..<2 where !use.isHittable { app.swipeUp() }
+        try tapWhenReady(use)
+
+        let send = app.buttons["Send to terminal"]
+        try tapWhenReady(send)
+        let confirmation = app.buttons["Attach PNG and Send Enter"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 8))
+        XCTAssertEqual(output.label, String(previousCount))
+        try tapWhenReady(app.buttons["Cancel"])
+        XCTAssertTrue(app.staticTexts["1 × 1 PNG ready"].exists)
+        XCTAssertEqual(output.label, String(previousCount))
+        try tapWhenReady(send)
+        try tapWhenReady(confirmation)
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The host queued the PNG")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 12))
@@ -727,6 +773,40 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 }
 
 extension SSHDiscoveryNavigationTests {
+    @MainActor
+    func testFullscreenDisconnectPreservesDraftAndRequiresReconnect() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-ui")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["a"].firstMatch)
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("unsent disconnected draft")
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+
+        let fullscreenMenu = app.buttons["fullscreen-terminal-options"]
+        let output = app.staticTexts["fullscreen-snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        try tapWhenReady(fullscreenMenu)
+        try tapWhenReady(app.buttons["Disconnect SSH"])
+        XCTAssertTrue(app.staticTexts["Disconnected · Last output"].waitForExistence(timeout: 12))
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        try tapWhenReady(app.buttons["Review draft"])
+        XCTAssertEqual(draft.value as? String, "unsent disconnected draft")
+        XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+        try tapWhenReady(app.buttons["Hide draft"])
+
+        try tapWhenReady(app.buttons["Reconnect SSH"])
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(app.staticTexts["Live output · Connected"].waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Review draft"])
+        XCTAssertEqual(draft.value as? String, "unsent disconnected draft")
+        XCTAssertTrue(app.buttons["Send to terminal"].isEnabled)
+    }
+
     @MainActor
     func testFullscreenSessionsRestoresSelectedPaneAndItsDraft() throws {
         let fixture = try Fixture.read()

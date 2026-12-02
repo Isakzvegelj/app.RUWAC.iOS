@@ -99,7 +99,7 @@ struct SavedThreadsView: View {
             guard !didStart else { return }
             didStart = true
             if let current = access.current(for: host) { authenticate(current) }
-            else { connect() }
+            else if !access.requiresManualReconnect { connect() }
         }
         .task(id: lookup?.id) {
             guard let lookup, let transport else { return }

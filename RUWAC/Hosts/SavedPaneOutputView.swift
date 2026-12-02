@@ -9,7 +9,7 @@ final class SavedPaneMemory {
     var identity: TerminalJob?
     var draft = ""
     var selectedImage: PanePNG?
-    var attachingImage = false
+    var reviewedImage: PaneImageReview?
     var colors = true
     var following = true
     var live = true
@@ -109,6 +109,7 @@ private struct SavedTerminalPaneView: View {
     @State private var checkedOutputAvailable = false
     @State private var proposed: ProposedInput?
     @State private var confirming = false
+    @State private var reviewingImageSend = false
     @State private var showingKeyPreferences = false
     @AppStorage(TerminalKeyPreferences.storageKey) private var confirmedKeys = TerminalKeyPreferences.defaults
     @State private var pending: PendingInput?
@@ -128,6 +129,7 @@ private struct SavedTerminalPaneView: View {
         let input: TerminalInput
         let target: TerminalJob
         var picker: TerminalPickerInput?
+        var image: PaneImageReview?
     }
 
     private struct PendingInput: Identifiable {
@@ -145,12 +147,14 @@ private struct SavedTerminalPaneView: View {
         let connection: SavedSSHTransport
     }
 
-    private var canPickSession: Bool {
-        transport != nil && !memory.attachingImage && pending == nil && windowRequest == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
+    private var canChangeConnection: Bool {
+        pending == nil && windowRequest == nil &&
+        !confirming && !reviewingImageSend && !passwordPrompt && tabActive && scenePhase == .active
     }
 
+    private var canPickSession: Bool { transport != nil && canChangeConnection }
+
     private var inputEnabled: Bool {
-        !memory.attachingImage &&
         transport != nil && job?.acceptsInput == true && failure == nil &&
         memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && windowRequest == nil && tabActive && scenePhase == .active &&
         transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
@@ -174,7 +178,7 @@ private struct SavedTerminalPaneView: View {
             if memory.snapshot != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Reconnect", systemImage: "link", action: reconnect)
-                        .disabled(pending != nil || memory.attachingImage)
+                        .disabled(!canChangeConnection)
                 }
             }
             if showsThreads {
@@ -188,11 +192,11 @@ private struct SavedTerminalPaneView: View {
                 }
             }
         }
-        .task {
-            guard !didStart else { return }
+        .task(id: tabActive && scenePhase == .active) {
+            guard tabActive, scenePhase == .active, !didStart else { return }
             didStart = true
             if let current = access.current(for: host) { connect(current) }
-            else { reconnect() }
+            else if !access.requiresManualReconnect { reconnect() }
         }
         .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
             guard tabActive, scenePhase == .active, let transport else { return }
@@ -215,6 +219,7 @@ private struct SavedTerminalPaneView: View {
                 suspendDictation()
             }
             if phase == .background {
+                passwordPrompt = false
                 access.disconnect()
                 transport = nil
                 job = nil
@@ -237,6 +242,7 @@ private struct SavedTerminalPaneView: View {
                 checkedOutputAvailable = false
                 passwordPrompt = false
                 confirming = false
+                reviewingImageSend = false
                 confirmingWindow = false
                 proposed = nil
             }
@@ -249,9 +255,6 @@ private struct SavedTerminalPaneView: View {
             if let transcriptTarget {
                 paneTranscripts.save(dictation.transcript, host: memory.observedHost ?? host, job: transcriptTarget)
             }
-        }
-        .sheet(isPresented: $passwordPrompt) {
-            SSHPasswordSheet(host: host, connect: connect)
         }
         .sheet(isPresented: $showingSessions, onDismiss: finishSessions) { sessionsPicker }
         .sheet(isPresented: $showingThreads) {
@@ -286,12 +289,7 @@ private struct SavedTerminalPaneView: View {
     private var paneContent: some View {
         ZStack {
             if let snapshot = memory.snapshot {
-                SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
-                                     fullscreen: $fullscreen, following: $memory.following,
-                                     refresh: refresh, statusOverride: outputStatus, canFollow: true,
-                                     canRefreshFullscreen: transport != nil, openSessions: openSessionsAction) { inFullscreen in
-                    terminalFooter(inFullscreen: inFullscreen)
-                }
+                snapshotView(snapshot)
             } else if transport != nil {
                 ProgressView("Loading Pane Output…")
             } else {
@@ -304,6 +302,21 @@ private struct SavedTerminalPaneView: View {
                 }
             }
         }
+    }
+
+    private func snapshotView(_ snapshot: PaneSnapshot) -> some View {
+        SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
+                             fullscreen: $fullscreen, following: $memory.following,
+                             refresh: refresh, statusOverride: outputStatus, canFollow: true,
+                             canRefreshFullscreen: transport != nil, openSessions: openSessionsAction,
+                             disconnectSSH: disconnectAction) { inFullscreen in
+            terminalFooter(inFullscreen: inFullscreen)
+        }
+    }
+
+    private var disconnectAction: (() -> Void)? {
+        guard canPickSession else { return nil }
+        return { disconnectByUser() }
     }
 
     @ViewBuilder private var sessionsPicker: some View {
@@ -379,7 +392,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var canReviewDictation: Bool {
-        transcriptReview == nil && !memory.attachingImage && transport != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
+        transcriptReview == nil && transport != nil && job?.acceptsInput == true && memory.snapshot?.ended == false &&
         pending == nil && memory.deliveryNotice == nil && !confirming && !passwordPrompt && tabActive && scenePhase == .active
     }
 
@@ -408,6 +421,9 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var confirmationTitle: String {
+        if proposed?.image != nil {
+            return proposed?.input.draft == nil ? "Attach PNG and Send Enter" : "Attach PNG, Paste and Send Enter"
+        }
         if proposed?.picker?.key == .enter { return "Choose" }
         if case .key(let key) = proposed?.input { return "Send \(key.label)" }
         if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
@@ -423,7 +439,8 @@ private struct SavedTerminalPaneView: View {
         let process = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
         let destination = foreground.cwd.map { process + "\n" + $0 } ?? process
         let text = proposed.picker?.title ?? proposed.input.draft
-        return text.map { destination + "\n\n" + $0 } ?? destination
+        let image: String? = proposed.image.map { "\($0.image.width) × \($0.image.height) PNG" }
+        return [destination, image, text].compactMap { $0 }.joined(separator: "\n\n")
     }
 
     private var outputStatus: LocalizedStringKey {
@@ -442,6 +459,13 @@ private struct SavedTerminalPaneView: View {
 
     private func terminalSheets<Content: View>(_ content: Content, inFullscreen: Bool) -> some View {
         content
+        .sheet(isPresented: presentation($passwordPrompt, inFullscreen: inFullscreen)) {
+            SSHPasswordSheet(host: host, connect: connect)
+        }
+        .sheet(isPresented: presentation($reviewingImageSend, inFullscreen: inFullscreen),
+               onDismiss: { proposed = nil }) {
+            terminalInputReview(forImage: true)
+        }
         .sheet(isPresented: presentation($showingKeyPreferences, inFullscreen: inFullscreen)) {
             NavigationStack { TerminalKeyPreferences() }
         }
@@ -450,8 +474,8 @@ private struct SavedTerminalPaneView: View {
                 NavigationStack {
                     PaneImageComposer(host: route, session: session, pane: terminal.pane, paneTitle: terminal.title,
                                       job: job, transport: transport,
-                                      selected: $memory.selectedImage, attaching: $memory.attachingImage) { reason in
-                        requireDraftInspection(reason.message)
+                                      selected: $memory.selectedImage) { review in
+                        memory.reviewedImage = review
                     }
                 }
             } else {
@@ -460,31 +484,55 @@ private struct SavedTerminalPaneView: View {
         }
     }
 
+    private func terminalInputReview(forImage: Bool) -> some View {
+        NavigationStack {
+            ScrollView {
+                Text(verbatim: confirmationDetails)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .safeAreaInset(edge: .bottom) {
+                if forImage {
+                    reviewApproval {
+                        confirming = false
+                        reviewingImageSend = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding()
+                }
+            }
+            .navigationTitle(confirmationPrompt)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        confirming = false
+                        reviewingImageSend = false
+                    }
+                }
+                if !forImage {
+                    ToolbarItem(placement: .confirmationAction) {
+                        reviewApproval { confirming = false }
+                    }
+                }
+            }
+        }
+    }
+
+    private func reviewApproval(onApproval: @escaping () -> Void) -> some View {
+        Button(confirmationTitle) {
+            confirmSend()
+            onApproval()
+        }
+        .disabled(!inputEnabled || job != proposed?.target)
+    }
+
     @ViewBuilder private func terminalFooter(inFullscreen: Bool) -> some View {
         if inFullscreen {
             terminalSheets(controls(inFullscreen: true), inFullscreen: true)
-                .sheet(isPresented: presentation($confirming, inFullscreen: true), onDismiss: { proposed = nil }) {
-                    NavigationStack {
-                        ScrollView {
-                            Text(verbatim: confirmationDetails)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding()
-                        }
-                        .navigationTitle(confirmationPrompt)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Cancel") { confirming = false }
-                            }
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button(confirmationTitle) {
-                                    confirmSend()
-                                    confirming = false
-                                }
-                                .disabled(!inputEnabled || job != proposed?.target)
-                            }
-                        }
-                    }
+                .sheet(isPresented: presentation($confirming, inFullscreen: true),
+                       onDismiss: { proposed = nil }) {
+                    terminalInputReview(forImage: false)
                 }
         } else {
             controls(inFullscreen: false)
@@ -504,6 +552,11 @@ private struct SavedTerminalPaneView: View {
             if let windowNote { Text(verbatim: windowNote).font(.footnote).foregroundStyle(.secondary) }
             if memory.unconfirmedWindow && windowRequest == nil {
                 Button("I checked Sessions") { memory.unconfirmedWindow = false; windowNote = nil }
+            }
+            if inFullscreen && transport == nil {
+                Button("Reconnect SSH", systemImage: "link", action: reconnect)
+                    .buttonStyle(.bordered)
+                    .disabled(!canChangeConnection)
             }
             if !inFullscreen {
                 HStack {
@@ -525,7 +578,7 @@ private struct SavedTerminalPaneView: View {
                 }
             }
             if inFullscreen && memory.snapshot?.ended == false && !fullscreenDraft &&
-               (job?.acceptsInput == true || !memory.draft.isEmpty || !dictation.transcript.isEmpty) {
+               (job?.acceptsInput == true || !memory.draft.isEmpty || memory.reviewedImage != nil || !dictation.transcript.isEmpty) {
                 HStack {
                     Button("Review draft", systemImage: "square.and.pencil") { fullscreenDraft = true }
                     if dictation.phase == .idle && dictation.transcript.isEmpty {
@@ -546,7 +599,8 @@ private struct SavedTerminalPaneView: View {
                     }
                 }
                 pickerControls
-                if job?.acceptsInput == true || !memory.draft.isEmpty || !dictation.transcript.isEmpty || dictation.phase != .idle {
+                if job?.acceptsInput == true || !memory.draft.isEmpty || memory.reviewedImage != nil ||
+                   !dictation.transcript.isEmpty || dictation.phase != .idle {
                     TextField("Terminal input", text: $memory.draft, axis: .vertical)
                         .focused($drafting)
                         .lineLimit(1...4)
@@ -559,10 +613,24 @@ private struct SavedTerminalPaneView: View {
                         .disabled(pending != nil)
                         .accessibilityIdentifier("terminal-draft")
                     dictationControls
+                    if let image = memory.reviewedImage?.image {
+                        HStack {
+                            Label("\(image.width) × \(image.height) PNG ready", systemImage: "photo")
+                                .font(.footnote)
+                            Spacer()
+                            Button("Remove Image", systemImage: "xmark.circle") {
+                                memory.reviewedImage = nil
+                                memory.selectedImage = nil
+                            }
+                            .labelStyle(.iconOnly)
+                            .disabled(pending != nil)
+                        }
+                    }
                     HStack {
-                        Button("Send to terminal") { propose(.text(memory.draft)) }
+                        Button("Send to terminal", action: proposeDraft)
                             .buttonStyle(.borderedProminent)
-                            .disabled(!inputEnabled || TerminalInput.bracketed(memory.draft) == nil)
+                            .disabled(!inputEnabled || draftInput == nil ||
+                                      memory.reviewedImage.map { $0.agent.process != job } == true)
                         Button("Enter") { propose(.key(.enter)) }
                             .buttonStyle(.bordered)
                             .disabled(!inputEnabled)
@@ -627,7 +695,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func reconnect() {
-        guard pending == nil, !memory.attachingImage else { return }
+        guard canChangeConnection else { return }
         suspendDictation()
         if let saved = SavedHostPassword.connection(for: host) {
             connect(saved)
@@ -649,12 +717,21 @@ private struct SavedTerminalPaneView: View {
         revision += 1
     }
 
-    private func disconnect(_ error: any Error) {
+    private func disconnectByUser() {
+        guard canPickSession else { return }
+        drafting = false
+        access.disconnect(byUser: true)
+        disconnect()
+    }
+
+    private func disconnect(_ error: (any Error)? = nil) {
         suspendDictation()
-        failure = error.localizedDescription
+        failure = error?.localizedDescription
         if let transport, access.current(for: host) === transport { access.disconnect() }
         transport = nil
         job = nil
+        checkedOutputAvailable = false
+        revision += 1
     }
 
     private func requestWindow(_ kind: WindowRequest.Kind) {
@@ -707,11 +784,13 @@ private struct SavedTerminalPaneView: View {
             } else {
                 route = try await active.resolvedPaneHost()
                 try Task.checkCancellation()
+                guard transport === active else { return }
                 memory.observedHost = route
             }
             let client = RuwacClient(transport: SavedSSHTransport.PaneChannel(session: active, socket: route.socket))
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
+            guard transport === active else { return }
             guard !first.ended, !terminal.pane.ended else {
                 suspendDictation()
                 memory.snapshot = first
@@ -723,6 +802,7 @@ private struct SavedTerminalPaneView: View {
                 do {
                     let current = try await client.terminalJob(session: session, pane: terminal.pane)
                     try Task.checkCancellation()
+                    guard transport === active else { return }
                     try memory.dashboardSelection?.verifySelection(current)
                     if let identity = memory.identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
@@ -745,12 +825,14 @@ private struct SavedTerminalPaneView: View {
             defer { subscription?.cancel() }
             var refresh = OutputRefreshSchedule(subscription)
             try Task.checkCancellation()
+            guard transport === active else { return }
             memory.snapshot = first
             checkedOutputAvailable = memory.deliveryNotice != nil
             while memory.live {
                 try await refresh.wait()
                 let next = try await client.snapshot(of: terminal.pane, format: .ansi)
                 try Task.checkCancellation()
+                guard transport === active else { return }
                 if next.text != memory.snapshot?.text || next.ended != memory.snapshot?.ended || next.format != memory.snapshot?.format {
                     memory.snapshot = next
                 }
@@ -791,6 +873,25 @@ private struct SavedTerminalPaneView: View {
     private var agentName: String? { job?.foreground?.command.lowercased() }
     private var isClaude: Bool { agentName?.contains("claude") == true }
 
+    private var draftInput: TerminalInput? {
+        if TerminalInput.bracketed(memory.draft) != nil { return .text(memory.draft) }
+        if memory.draft.isEmpty, memory.reviewedImage != nil { return .key(.enter) }
+        return nil
+    }
+
+    private func proposeDraft() {
+        guard inputEnabled, let job, let draftInput else { return }
+        let image = memory.reviewedImage
+        guard image.map({ $0.agent.process == job }) != false else { return }
+        proposed = ProposedInput(input: draftInput, target: job, image: image)
+        if image == nil {
+            confirming = true
+        } else {
+            drafting = false
+            reviewingImageSend = true
+        }
+    }
+
     private func propose(_ input: TerminalInput, picker: TerminalPickerInput? = nil) {
         guard inputEnabled, let job else { return }
         proposed = ProposedInput(input: input, target: job, picker: picker)
@@ -819,7 +920,28 @@ private struct SavedTerminalPaneView: View {
             session: action.transport, socket: action.socket, allowsTerminalInput: true
         ))
         defer { pending = nil }
+        var imageWasObserved = false
         do {
+            if let image = action.proposal.image {
+                guard image.host.socket.utf8.elementsEqual(action.socket.utf8),
+                      image.agent.process == action.proposal.target else { throw TerminalInputError.targetChanged }
+                let receipt: PaneImageReceipt
+                do {
+                    receipt = try await action.transport.attachReviewedImage(image, session: session, pane: terminal.pane)
+                } catch PaneImageError.uncertain {
+                    memory.reviewedImage = nil
+                    requireDraftInspection(ImageDraftInspection.uncertain.message)
+                    return
+                }
+                memory.reviewedImage = nil
+                guard receipt.observed else {
+                    requireDraftInspection(ImageDraftInspection.queued.message)
+                    return
+                }
+                if memory.selectedImage?.id == image.image.id { memory.selectedImage = nil }
+                imageWasObserved = true
+                try Task.checkCancellation()
+            }
             if let picker = action.proposal.picker {
                 try await client.submitPicker(picker, to: action.proposal.target, session: session, pane: terminal.pane)
             } else {
@@ -830,7 +952,11 @@ private struct SavedTerminalPaneView: View {
         } catch let error as TerminalInputError where error.requiresDraftInspection {
             requireDraftInspection(error.localizedDescription)
         } catch {
-            if transport === action.transport { disconnect(error) }
+            if imageWasObserved {
+                requireDraftInspection("The PNG was observed in the remote draft. Review that draft before trying again.")
+            } else if transport === action.transport {
+                disconnect(error)
+            }
         }
     }
 }

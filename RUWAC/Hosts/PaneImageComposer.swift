@@ -5,9 +5,8 @@ import UniformTypeIdentifiers
 
 struct PaneImageComposer: View {
     private struct Work: Identifiable {
-        enum Step { case inspect(PanePNG), attach(PaneImageReview) }
         let id = UUID()
-        let step: Step
+        let image: PanePNG
     }
 
     let host: SavedHost
@@ -17,8 +16,7 @@ struct PaneImageComposer: View {
     let job: TerminalJob
     let transport: SavedSSHTransport
     @Binding var selected: PanePNG?
-    @Binding var attaching: Bool
-    let inspectDraft: (ImageDraftInspection) -> Void
+    let useImage: (PaneImageReview) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var photo: PhotosPickerItem?
@@ -50,10 +48,10 @@ struct PaneImageComposer: View {
                 Section("Confirm Attachment") {
                     LabeledContent("Provider", value: approval.agent.provider.title)
                     LabeledContent("Foreground process", value: String(approval.agent.foregroundPID))
-                    Button("Attach PNG") {
-                        guard !attaching else { return }
-                        self.approval = nil
-                        work = Work(step: .attach(approval))
+                    Button("Use PNG in Draft") {
+                        guard scenePhase == .active, selected?.id == approval.image.id else { return }
+                        useImage(approval)
+                        dismiss()
                     }
                     Button("Cancel Review", role: .cancel) { self.approval = nil }
                 }
@@ -74,7 +72,7 @@ struct PaneImageComposer: View {
                     }
                     #endif
                     if selected != nil {
-                        Button("Remove Image", role: .destructive) { selected = nil }
+                        Button("Discard Preview", role: .destructive) { selected = nil }
                     }
                 }
                 .disabled(work != nil || importing != nil)
@@ -85,9 +83,8 @@ struct PaneImageComposer: View {
         }
         .navigationTitle("Attach Image")
         .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(attaching)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(attaching) }
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             if let image = selected, approval == nil {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Review Attachment") { prepare(image) }
@@ -189,7 +186,7 @@ struct PaneImageComposer: View {
 
     private func prepare(_ image: PanePNG) {
         issue = nil
-        work = Work(step: .inspect(image))
+        work = Work(image: image)
     }
 
     private func check(_ operation: Work, image: PanePNG) throws {
@@ -202,32 +199,13 @@ struct PaneImageComposer: View {
     private func execute(_ operation: Work) async {
         defer { if work?.id == operation.id { work = nil } }
         do {
-            switch operation.step {
-            case .inspect(let image):
-                try check(operation, image: image)
-                let agent = try await RuwacClient(transport: SavedSSHTransport.PaneChannel(session: transport, socket: host.socket))
-                    .imageTarget(session: session, pane: pane, reviewedJob: job)
-                try check(operation, image: image)
-                approval = PaneImageReview(host: host, agent: agent, image: image)
-            case .attach(let review):
-                try check(operation, image: review.image)
-                guard !attaching else { return }
-                attaching = true
-                defer { attaching = false }
-                let receipt = try await transport.attachReviewedImage(review, session: session, pane: pane)
-                if receipt.observed {
-                    if selected?.id == review.image.id { selected = nil }
-                    issue = "Verified PNG in the provider’s draft."
-                } else {
-                    inspectDraft(.queued)
-                    dismiss()
-                }
-            }
-        } catch PaneImageError.uncertain {
-            inspectDraft(.uncertain)
-            dismiss()
+            try check(operation, image: operation.image)
+            let client = RuwacClient(transport: SavedSSHTransport.PaneChannel(session: transport, socket: host.socket))
+            let agent = try await client.imageTarget(session: session, pane: pane, reviewedJob: job)
+            try check(operation, image: operation.image)
+            approval = PaneImageReview(host: host, agent: agent, image: operation.image)
         } catch {
-            if !Task.isCancelled { issue = error.localizedDescription }
+            if !Task.isCancelled, work?.id == operation.id { issue = error.localizedDescription }
         }
     }
 }

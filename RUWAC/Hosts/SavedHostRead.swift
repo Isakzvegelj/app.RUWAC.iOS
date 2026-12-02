@@ -57,7 +57,7 @@ struct SavedHostRead<Value, Content: View>: View {
         .onAppear {
             guard !didStart, tabActive else { return }
             didStart = true
-            discover()
+            if !access.requiresManualReconnect { discover() }
         }
         .onChange(of: tabActive) { _, active in
             if !active {

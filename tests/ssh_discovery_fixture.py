@@ -29,7 +29,7 @@ LIVE_PTY = None
 REVIEWED_PANE = None
 
 
-IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued", "image-queued-ui", "image-large"}
+IMAGE_USERS = {"image-receipt", "image-bad-receipt", "image-lost-receipt", "image-queued", "image-queued-ui", "image-submit-ui", "image-large"}
 IMAGE_ROUTE = br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else exec '/fixture/ruwac' engine status --json; fi"""
 IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
 IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
@@ -39,7 +39,7 @@ INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "thre
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
-INTERACTIVE.update({"changed-folder", "fullscreen-scroll", "fullscreen-input"})
+INTERACTIVE.update({"changed-folder", "fullscreen-scroll", "fullscreen-input", "image-submit-ui"})
 LIMIT = 1024 * 1024
 SESSION_ID = "session_" + "1" * 32
 BUILD_WINDOW = "window_" + "1" * 32
@@ -268,6 +268,8 @@ class Terminal:
                     self.pasted[username] = self.pasted.get(username, 0) + 1
                 else:
                     assert match[2] == "key" and text in {"\x1b[D", "\x1b[C", "\x1b[1;2D", "\x13", "n", "?"}
+                if username == "image-submit-ui":
+                    assert self.images.get(username, 0) == 1
                 if username == "lost-paste":
                     raise EOFError("simulated lost reply after accepting paste")
                 return {"queued_bytes": len(text.encode())}
@@ -281,6 +283,8 @@ class Terminal:
                 elif params["key"] == "Enter":
                     self.chosen_option = True
             if params["key"] == "Enter":
+                if username == "image-submit-ui":
+                    assert self.images.get(username, 0) == 1
                 self.entered[username] = self.entered.get(username, 0) + 1
                 if username == "lost-enter":
                     raise EOFError("simulated lost reply after accepting Enter")
@@ -444,6 +448,8 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             text = str(terminal.image_count(username))
         if pane == RUNNING_PANE and (username in INTERACTIVE or username == "refresh-ui"):
             text = terminal.capture(username)
+            if username == "image-submit-ui":
+                text += f"\nImage receipts {terminal.image_count(username)}"
             if username == "fullscreen-scroll":
                 text = "\n".join(f"Historical terminal line {line}" for line in range(1, 91)) + "\n" + text
         format = params.get("format", "plain")
@@ -539,6 +545,7 @@ def serve_channel(channel, fixture, audit):
                 assert header["pane"] == RUNNING_PANE and header["foreground_pid"] == 901
                 assert header["directory"] == IMAGE_DIRECTORY
                 terminal.receive_image(fixture.username)
+                audit("image_received", username=fixture.username, pane=header["pane"])
                 if fixture.username == "image-lost-receipt":
                     raise EOFError("simulated lost image receipt after accepting PNG")
                 receipt = {key: header[key] for key in ("pane", "sha256", "bytes", "width", "height")}

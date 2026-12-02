@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.2.17i4 - 2026-12-03 - ios
+- Disconnect SSH from the terminal while keeping its last output and draft. Reconnect from fullscreen when ready.
+- Keep reviewed PNGs in per-pane drafts and attach them only after Send is confirmed. Hold text and Enter until the remote draft shows the image.
+
 ## v0.2.17i3 - 2026-12-02 - ios
 - Keep fullscreen open when choosing another terminal from Sessions. Cancel returns to the original pane, and each pane keeps its own draft.
 

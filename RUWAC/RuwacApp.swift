@@ -130,6 +130,7 @@ struct SnapshotPresentation<Footer: View>: View {
     var canFollow = false
     var canRefreshFullscreen = true
     var openSessions: (() -> Void)? = nil
+    var disconnectSSH: (() -> Void)? = nil
     @ViewBuilder let footer: (Bool) -> Footer
 
     @Environment(\.scenePhase) private var scenePhase
@@ -238,6 +239,9 @@ struct SnapshotPresentation<Footer: View>: View {
                 if tabActive && scenePhase == .active { reader.read(excerpt) }
             }
             .disabled(excerpt.isEmpty || !tabActive || scenePhase != .active)
+        }
+        if let disconnectSSH {
+            Button("Disconnect SSH", systemImage: "link.badge.minus", action: disconnectSSH)
         }
         Button(colors ? "Turn terminal colors off" : "Turn terminal colors on") {
             colors.toggle()
