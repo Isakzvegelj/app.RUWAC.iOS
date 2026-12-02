@@ -212,6 +212,7 @@ struct SSHPasswordSheet: View {
                         connect(secret)
                     }
                     .disabled(password.isEmpty)
+                    .accessibilityIdentifier("ssh-submit-password")
                 }
             }
         }

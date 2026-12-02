@@ -1,31 +1,5 @@
 import SwiftUI
 
-@MainActor
-final class SavedHostAccess {
-    private var transport: SavedSSHTransport?
-
-    func current(for host: SavedHost) -> SavedSSHTransport? {
-        guard transport?.host == host else { return nil }
-        return transport
-    }
-
-    func remember(_ connected: SavedSSHTransport) {
-        guard transport !== connected else { return }
-        transport?.disconnect()
-        transport = connected
-    }
-
-    func forget(_ failed: SavedSSHTransport, after error: any Error) {
-        guard transport === failed, (error as? SavedSSHError)?.requiresReconnect == true else { return }
-        disconnect()
-    }
-
-    func disconnect() {
-        transport?.disconnect()
-        transport = nil
-    }
-}
-
 struct SavedHostRead<Value, Content: View>: View {
     private enum Phase {
         case ready, loading, loaded(Value), failed(String)
@@ -47,11 +21,12 @@ struct SavedHostRead<Value, Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var phase = Phase.ready
     @State private var request: Request?
+    @State private var loadTask: Task<Void, Never>?
     @State private var askingForPassword = false
     @State private var didStart = false
 
     var body: some View {
-        Group {
+        ZStack {
             switch phase {
             case .ready:
                 ContentUnavailableView {
@@ -78,14 +53,10 @@ struct SavedHostRead<Value, Content: View>: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .onAppear {
             guard !didStart else { return }
             didStart = true
             discover()
-        }
-        .task(id: request?.id) {
-            guard let request else { return }
-            await load(request)
         }
         .onDisappear(perform: cancel)
         .onChange(of: scenePhase) { _, activePhase in
@@ -112,17 +83,27 @@ struct SavedHostRead<Value, Content: View>: View {
     }
 
     private func start(_ transport: SavedSSHTransport) {
+        loadTask?.cancel()
+        let pending = Request(transport: transport)
         phase = .loading
-        request = Request(transport: transport)
+        request = pending
+        loadTask = Task { await load(pending) }
     }
 
     private func cancel() {
+        loadTask?.cancel()
+        loadTask = nil
         if request != nil { phase = .ready }
         request = nil
     }
 
     private func load(_ pending: Request) async {
-        defer { if request?.id == pending.id { request = nil } }
+        defer {
+            if request?.id == pending.id {
+                request = nil
+                loadTask = nil
+            }
+        }
         do {
             let client = RuwacClient(transport: pending.transport)
             let value = try await loadValue(client)

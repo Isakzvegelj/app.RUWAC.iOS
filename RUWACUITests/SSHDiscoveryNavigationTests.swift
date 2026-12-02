@@ -22,9 +22,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(discover.waitForExistence(timeout: 8))
         discover.tap()
         try signIn(app, password: fixture.password)
-        let session = app.staticTexts["SSH fixture session"]
-        XCTAssertTrue(session.waitForExistence(timeout: 12))
-        session.tap()
+        let session = app.buttons["SSH fixture session"]
+        try tapWhenReady(session)
+
         XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         XCTAssertTrue(app.staticTexts["SSH build window"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["SSH shell window"].exists)
@@ -66,15 +66,13 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
                                     dictationTranscript: "reviewed words")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
-        let originalSession = app.staticTexts["a"].firstMatch
-        XCTAssertTrue(originalSession.waitForExistence(timeout: 12))
-        originalSession.tap()
-        try signIn(app, password: fixture.password)
+        let originalSession = app.buttons["a"].firstMatch
+        try tapWhenReady(originalSession)
+
         let originalID = "pane_" + String(repeating: "2", count: 32)
         let pane = app.descendants(matching: .any).matching(identifier: originalID).firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 12))
         pane.tap()
-        try signIn(app, password: fixture.password)
 
         let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 12))
@@ -117,15 +115,13 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-ui")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
-        let originalSession = app.staticTexts["a"].firstMatch
-        XCTAssertTrue(originalSession.waitForExistence(timeout: 12))
-        originalSession.tap()
-        try signIn(app, password: fixture.password)
+        let originalSession = app.buttons["a"].firstMatch
+        try tapWhenReady(originalSession)
+
         let originalID = "pane_" + String(repeating: "2", count: 32)
         let pane = app.descendants(matching: .any).matching(identifier: originalID).firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 12))
         pane.tap()
-        try signIn(app, password: fixture.password)
         let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 12))
         draft.tap()
@@ -165,9 +161,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "reconnect")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
-        let session = app.staticTexts["SSH fixture session"]
-        XCTAssertTrue(session.waitForExistence(timeout: 12))
-        session.tap()
+        let session = app.buttons["SSH fixture session"]
+        try tapWhenReady(session)
+
         XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         let pane = app.descendants(matching: .any)
             .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
@@ -215,15 +211,13 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "threads-ui")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
-        let session = app.staticTexts["SSH fixture session"]
-        XCTAssertTrue(session.waitForExistence(timeout: 12))
-        session.tap()
-        try signIn(app, password: fixture.password)
+        let session = app.buttons["SSH fixture session"]
+        try tapWhenReady(session)
+
         let pane = app.descendants(matching: .any)
             .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 12))
         pane.tap()
-        try signIn(app, password: fixture.password)
         let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
         XCTAssertTrue(draft.waitForExistence(timeout: 12))
         draft.tap()
@@ -306,20 +300,31 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
             "username": username, "auth": "PASSWORD", "fingerprint": fingerprint, "executable": "/fixture/ruwac",
             "socket": fixture.catalogSocket ?? "/fixture/socket path",
         ]
-        let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": [host]])
+        let hosts = [host]
+        let data = try JSONSerialization.data(withJSONObject: ["schema": "ruwac.hosts.v1", "hosts": hosts])
         let app = XCUIApplication()
         app.launchEnvironment["RUWAC_UI_TEST_CATALOG"] = UUID().uuidString
         app.launchEnvironment["RUWAC_UI_TEST_DICTATION_TRANSCRIPT"] = dictationTranscript
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
         app.launch()
         app.buttons["Import JSON"].tap()
-        let commit = app.buttons["Import Hosts"]
-        XCTAssertTrue(commit.waitForExistence(timeout: 8))
-        commit.tap()
-        let saved = app.staticTexts["SSH fixture host"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 8))
-        saved.tap()
+        let review = app.navigationBars["Review Host Import"]
+        try tapWhenReady(review.buttons["Import Hosts"])
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: review)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 12), .completed)
+        try tapWhenReady(app.buttons["saved-host-ssh-fixture"])
         return app
+    }
+
+    @MainActor
+    private func tapWhenReady(_ element: XCUIElement) throws {
+        let actionable = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
+        let ready = XCTNSPredicateExpectation(predicate: actionable, object: element)
+        guard XCTWaiter.wait(for: [ready], timeout: 12) == .completed else {
+            XCTFail("Could not tap the expected control")
+            throw NSError(domain: "Fixture", code: 2)
+        }
+        element.tap()
     }
 
     @MainActor
@@ -331,7 +336,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         }
         field.tap()
         field.typeText(password)
-        app.buttons["Sign In"].tap()
+        app.buttons["ssh-submit-password"].tap()
     }
 
     @MainActor
@@ -381,15 +386,13 @@ extension SSHDiscoveryNavigationTests {
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "interactive")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
-        let session = app.staticTexts["SSH fixture session"]
-        XCTAssertTrue(session.waitForExistence(timeout: 12))
-        session.tap()
-        try signIn(app, password: fixture.password)
+        let session = app.buttons["SSH fixture session"]
+        try tapWhenReady(session)
+
         let pane = app.descendants(matching: .any)
             .matching(identifier: "pane_" + String(repeating: "2", count: 32)).firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 12))
         pane.tap()
-        try signIn(app, password: fixture.password)
         let toggle = app.switches["Auto-refresh output"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 12))
         let inline = app.staticTexts["snapshot-output"]

@@ -453,7 +453,7 @@ private final class SSHConnection: @unchecked Sendable,
         guard !exchange.finished else { return }
         let waitingForChild = exchanges[exchange.id] != nil && exchange.child?.isActive != true
         finish(exchange, .failure(CancellationError()))
-        if waitingForChild && exchanges.isEmpty { close(.connection) }
+        if waitingForChild && exchanges.isEmpty && !reachedSession { close(.connection) }
     }
 
     private var closedParentError: SavedSSHError {

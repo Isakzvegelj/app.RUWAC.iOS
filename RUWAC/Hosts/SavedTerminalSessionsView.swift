@@ -25,7 +25,7 @@ final class SavedTerminalInventory {
 }
 
 struct SavedTerminalSessionsView: View {
-    let transport: SavedSSHTransport
+    let transport: SavedSSHTransport.PaneChannel
     let current: SavedTerminalDestination
     let inventory: SavedTerminalInventory
     let select: (SavedTerminalDestination) -> Void

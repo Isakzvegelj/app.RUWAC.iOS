@@ -43,7 +43,11 @@ struct SavedPaneOutputView: View {
 
     private func select(_ destination: SavedTerminalDestination) {
         guard destination.id != active.id else { return }
-        if memories[destination.id] == nil { memories[destination.id] = SavedPaneMemory() }
+        if memories[destination.id] == nil {
+            let memory = SavedPaneMemory()
+            memory.observedHost = memories[active.id]?.observedHost
+            memories[destination.id] = memory
+        }
         active = destination
     }
 }
@@ -203,7 +207,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var paneContent: some View {
-        Group {
+        ZStack {
             if let snapshot = memory.snapshot {
                 SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
                                      refresh: refresh, statusOverride: outputStatus, canFollow: true,
@@ -226,7 +230,8 @@ private struct SavedTerminalPaneView: View {
 
     @ViewBuilder private var sessionsPicker: some View {
         if let transport {
-            SavedTerminalSessionsView(transport: transport,
+            SavedTerminalSessionsView(
+                transport: SavedSSHTransport.PaneChannel(session: transport, socket: memory.observedHost?.socket ?? host.socket),
                                       current: .init(session: session, terminal: terminal),
                                       inventory: inventory) { destination in
                 showingSessions = false

@@ -332,6 +332,10 @@ def serve_channel(channel, fixture, audit, terminal):
                 channel.sendall(SOCKET.encode() + bytes(1) + b"\n")
                 channel.send_exit_status(0)
                 return
+            if not body:
+                # A canceled SSH child may close stdin before writing its request.
+                audit("empty_request_channel", username=fixture.username)
+                return
             query = json.loads(body)
             if is_thread_command:
                 assert threads is not None and len(body) <= 16_384

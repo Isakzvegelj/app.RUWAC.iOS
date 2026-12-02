@@ -50,6 +50,7 @@ struct HostsView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .accessibilityIdentifier("saved-host-" + host.id)
                         }
                     }
                     if readingFile { ProgressView("Reading host JSON…") }
