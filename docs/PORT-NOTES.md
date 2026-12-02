@@ -2,6 +2,8 @@
 
 ## References inspected
 
+The mobile workspace intake verified Android **0.2.15, build 23** and Linux **0.4.99**.
+
 The terminal interaction intake verified Android **0.2.14, build 22** and
 Linux **0.4.96**. The Swift client follows Android's explicit bracketed paste
 and Enter flow over pinned SSH.
@@ -38,12 +40,12 @@ Add `--live-input` to exercise a reviewed paste and a separately approved Enter 
 
 | Workflow | Current SwiftUI behavior | Remaining parity |
 | --- | --- | --- |
-| Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. | Searchable agent inventory and connection tabs. |
+| Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. Open hosts retain independent navigation and drafts. The searchable dashboard lists agents and other panes. | Restore workspaces after app restart. |
 | Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. Running saved panes refresh on daemon revisions where supported and fall back to bounded polling. | Pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
 | Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot. Manual refresh keeps the color setting. | Preserve fullscreen when switching terminals and restore its scroll position. Connection and input controls depend on live transport. |
-| Reconnect | Reconnect retains the draft and last snapshot and checks the same saved SSH endpoint, session, window, pane, root PID and process start time. | Persist drafts and connection tabs across navigation and app restarts. |
+| Reconnect | Reconnect retains the draft and last snapshot and checks the same saved SSH endpoint, session, window, pane, root PID and process start time. | Persist drafts and connection tabs across app restarts. |
 | Saved Codex/Claude threads | Search saved names and folders by provider, page through results, and optionally view internal Codex reviews. Confirming resume rechecks the exact ID and saved folder. It opens or reuses a separate terminal and preserves the original pane and draft. | Device acceptance against owner accounts. Modern Codex indexes without review-source metadata remain readable with resume disabled. |
-| Explicit input, images and files | Confirmed bracketed paste plus Enter, standalone Enter, Tab, Escape, Up, Down, Left, Right, and Shift+Left. The client verifies the exact pane and foreground process before each request and holds the draft on uncertain delivery. | Prompt pickers, new-window creation, and the Android image preview and attachment flow. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
+| Explicit input, images and files | Confirmed bracketed paste plus Enter, standalone Enter, Tab, Escape, Up, Down, Left, Right, and Shift+Left. The client verifies the exact pane and foreground process before each request and holds the draft on uncertain delivery. Reviewed provider pickers open an exact receipt pane. PNGs from Photos, Files, or the pasteboard require preview and confirmation on the selected agent and are kept in its draft. | Terminal-key confirmation settings and general window controls. Queue admission does not establish provider execution. General file transfer is a desktop workflow in the inspected references. |
 | Host trust and credentials | Explicit first-use SHA256 verification, pinned handshakes and changed-key refusal. A verified SSH connection is reused within a saved host until reconnect, backgrounding, route change or closure. A device-only Keychain Ed25519 key supports manual public-key enrollment. | Optional Keychain password saving, key enrollment from the app and remote installation or updates. |
 | Speech | Read aloud a bounded excerpt with concealed ANSI text omitted. On-device dictation stages a transcript for explicit review and appends it to the current draft after a fresh foreground check. | Physical microphone and recognition qualification. |
 | VPN and home network | Pending. | Preserve the independent home-network hint, connection status and explicit VPN actions. Review Network Extension entitlement, privacy requirements and VPN engine licensing before importing private setups. |

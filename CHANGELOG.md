@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.15i4 - 2026-12-02 - ios
+- Keep independent saved-host workspaces and drafts, browse searchable agents, open reviewed provider pickers, and attach reviewed PNGs to a provider draft.
+
 ## v0.2.15i3 - 2026-12-02 - ios
 - Reuse verified SSH connections and bind terminal input, live events, and reviewed thread resume to the observed RUWAC socket.
 
