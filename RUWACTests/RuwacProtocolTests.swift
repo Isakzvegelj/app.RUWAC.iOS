@@ -106,6 +106,68 @@ struct RuwacProtocolTests {
         #expect(try await RuwacClient(transport: FixtureTransport(host: .empty, delay: .zero)).sessions().isEmpty)
     }
 
+    @Test func threadPickerUsesTheReviewedSessionAndFixedProviderArguments() async throws {
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "work")
+        let window = "window_" + String(repeating: "2", count: 32)
+        let pane = "pane_" + String(repeating: "3", count: 32)
+        for provider in ThreadProvider.allCases {
+            let operation = UUID()
+            let client = RuwacClient(transport: ReplyStub { query in
+                if query["method"] as? String == "session.list" {
+                    return #"{"version":0,"id":"REQUEST","result":[{"id":"\#(session.id)","name":"work"}]}"#
+                }
+                if query["method"] as? String == "job.query" {
+                    #expect((query["params"] as? [String: String]) == ["pane": pane])
+                    return #"{"version":0,"id":"REQUEST","result":{"session":"\#(session.id)","pane":"\#(pane)","window":"\#(window)","pid":77,"phase":"running","pane_ended":false}}"#
+                }
+                #expect(query["method"] as? String == "window.create")
+                #expect(query["idempotency_key"] as? String == operation.uuidString)
+                let params = try #require(query["params"] as? [String: Any])
+                #expect(params["session"] as? String == session.id)
+                #expect(params["argv"] as? [String] == (provider == .codex ? ["codex", "resume", "--all"] : ["claude", "--resume"]))
+                return #"{"version":0,"id":"REQUEST","result":{"pane":"\#(pane)","window":"\#(window)","pid":77}}"#
+            })
+            let target = try await client.openThreadPicker(provider, in: session, operation: operation)
+            #expect(target == RuwacPane(id: pane, window: window, ended: false))
+        }
+    }
+
+    @Test func threadPickerReportsUncertainWhenCreatedWindowCannotBeVerified() async {
+        let session = RuwacSession(id: "session_" + String(repeating: "1", count: 32), name: "work")
+        let window = "window_" + String(repeating: "2", count: 32)
+        let pane = "pane_" + String(repeating: "3", count: 32)
+        for reply in [
+            #"{"session":"different","pane":"\#(pane)","window":"\#(window)","pid":77,"phase":"running","pane_ended":false}"#,
+            #"{"session":"\#(session.id)","pane":"\#(pane)","window":"\#(window)","pid":78,"phase":"running","pane_ended":false}"#,
+            "null"
+        ] {
+            let client = RuwacClient(transport: ReplyStub { query in
+                switch query["method"] as? String {
+                case "session.list":
+                    return #"{"version":0,"id":"REQUEST","result":[{"id":"\#(session.id)","name":"work"}]}"#
+                case "window.create":
+                    return #"{"version":0,"id":"REQUEST","result":{"pane":"\#(pane)","window":"\#(window)","pid":77}}"#
+                default:
+                    #expect(query["method"] as? String == "job.query")
+                    return #"{"version":0,"id":"REQUEST","result":\#(reply)}"#
+                }
+            })
+            await #expect(throws: ThreadPickerError.uncertain) {
+                try await client.openThreadPicker(.claude, in: session, operation: UUID())
+            }
+        }
+    }
+
+    @Test func threadPickerStopsWhenReviewedSessionDisappears() async {
+        let client = RuwacClient(transport: ReplyStub { query in
+            #expect(query["method"] as? String == "session.list")
+            return #"{"version":0,"id":"REQUEST","result":[]}"#
+        })
+        await #expect(throws: ThreadPickerError.sessionChanged) {
+            try await client.openThreadPicker(.codex, in: .init(id: "old", name: "work"), operation: UUID())
+        }
+    }
+
     @Test func errorReplyPreservesStaleTargetCode() async throws {
         let client = RuwacClient(transport: FixtureTransport(delay: .zero))
         let session = RuwacSession(id: "session_00000000000000000000000000000000", name: "Missing")

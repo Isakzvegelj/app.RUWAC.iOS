@@ -29,6 +29,11 @@ struct SavedSessionInventoryView: View {
 
     private func inventory(_ windows: [SessionWindow]) -> some View {
         List {
+            NavigationLink {
+                ThreadPickerView(host: host, access: access, session: session)
+            } label: {
+                Label("Open Provider Picker", systemImage: "bubble.left.and.bubble.right")
+            }
             if windows.isEmpty {
                 ContentUnavailableView("No Windows or Panes", systemImage: "rectangle.stack")
             }

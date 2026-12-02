@@ -146,6 +146,34 @@ struct RuwacClient: Sendable {
         return try decodeReply(ProtocolFrame.decode(replyFrame), id: query.id)
     }
 
+    func openThreadPicker(_ provider: ThreadProvider, in session: RuwacSession, operation: UUID) async throws -> RuwacPane {
+        let sessions = try await self.sessions()
+        guard sessions.contains(where: { $0.id == session.id }) else { throw ThreadPickerError.sessionChanged }
+        let opened: ThreadPickerResult
+        do {
+            opened = try await request(.openPicker, .init(session: session.id, name: provider.windowTitle,
+                                                          argv: provider.arguments), operation: operation.uuidString)
+            guard opened.window.wholeMatch(of: /window_[0-9a-fA-F]{32}/) != nil,
+                  opened.pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil, opened.pid > 0 else {
+                throw WireError.invalidReply
+            }
+        } catch let error as RPCError where ["STALE_ID", "SPAWN", "INVALID_REQUEST", "INVALID_PARAMS",
+                                             "VERSION", "METHOD_NOT_FOUND", "LIMIT"].contains(error.code) {
+            throw error
+        } catch {
+            throw ThreadPickerError.uncertain
+        }
+        let pane = RuwacPane(id: opened.pane, window: opened.window, ended: false)
+        do {
+            let job = try await terminalJob(session: session, pane: pane)
+            guard job.pid == opened.pid else { throw ThreadPickerError.uncertain }
+            return RuwacPane(id: pane.id, window: pane.window, ended: job.ended)
+        } catch {
+            // Window creation already succeeded. A failed lookup must not invite another launch.
+            throw ThreadPickerError.uncertain
+        }
+    }
+
     func terminalJob(session: RuwacSession, pane: RuwacPane) async throws -> TerminalJob {
         let job: TerminalJob = try await request(.job, .init(pane: pane.id))
         guard job.session == session.id, job.window == pane.window, job.pane == pane.id else {
@@ -225,6 +253,7 @@ struct RuwacRequest: Codable {
         case job = "job.query"
         case sendText = "pane.sendText"
         case sendKey = "pane.sendKey"
+        case openPicker = "window.create"
     }
 
     struct Parameters: Codable, Equatable {
@@ -237,6 +266,8 @@ struct RuwacRequest: Codable {
         var format: CaptureFormat? = nil
         var text: String? = nil
         var key: String? = nil
+        var name: String? = nil
+        var argv: [String]? = nil
     }
 
     let version: Int

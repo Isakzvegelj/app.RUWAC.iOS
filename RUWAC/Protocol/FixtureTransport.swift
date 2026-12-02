@@ -37,6 +37,7 @@ struct FixtureTransport: RuwacTransport {
             guard let session = query.params.session else { return nil }
             let sessions = fixture["inventory"] as? [String: [String: Any]]
             return sessions?[session]?[query.method == .windows ? "windows" : "panes"]
+        case .openPicker: return nil
         case .capture:
             guard let pane = query.params.pane,
                   let snapshots = fixture["snapshots"] as? [String: [String: Any]],

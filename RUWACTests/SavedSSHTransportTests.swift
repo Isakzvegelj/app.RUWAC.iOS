@@ -333,6 +333,42 @@ final class SavedSSHTransportTests: XCTestCase {
         XCTFail("The SSH event channel stayed open after cancellation.")
     }
 
+    func testPickerReviewAuthenticatesAndKeepsTheExactDaemonAndSession() async throws {
+        let fixture = try Fixture.read()
+        let original = fixture.host()
+        let connection = SavedSSHTransport(host: original, credential: .password(fixture.password))
+        let sessions = try await RuwacClient(transport: connection).sessions()
+        let session = try XCTUnwrap(sessions.first)
+        let review = try await ReviewedThreadPicker(provider: .claude, session: session, connection: connection)
+        var edited = original
+        edited.socket = "/tmp/replacement.sock"
+        XCTAssertEqual(review.route.socket, original.socket)
+        XCTAssertEqual(review.session, session)
+        XCTAssertEqual(review.provider, .claude)
+        XCTAssertThrowsError(try connection.pickerTransport(on: edited))
+        edited = original
+        edited.username = "other"
+        XCTAssertThrowsError(try connection.pickerTransport(on: edited))
+        edited = original
+        edited.socket = ""
+        XCTAssertThrowsError(try connection.pickerTransport(on: edited))
+        do {
+            _ = try await ReviewedThreadPicker(provider: .codex,
+                session: RuwacSession(id: "session_" + String(repeating: "9", count: 32), name: "Gone"),
+                connection: connection)
+            XCTFail("Reviewed a missing session")
+        } catch let error as ThreadPickerError {
+            XCTAssertEqual(error, .sessionChanged)
+        }
+        let wrong = SavedSSHTransport(host: original, credential: .password(fixture.password + "-incorrect"))
+        do {
+            _ = try await ReviewedThreadPicker(provider: .codex, session: session, connection: wrong)
+            XCTFail("An invalid password produced an actionable review")
+        } catch let error as SavedSSHError {
+            XCTAssertEqual(error, .authentication)
+        }
+    }
+
     func testCustomSocketIsShellQuoted() {
         let host = SavedHost(
             name: "Test", hostname: "node.example", username: "test",
@@ -450,6 +486,28 @@ final class SavedSSHTransportTests: XCTestCase {
         }
         let sessions = try await RuwacClient(transport: transport).sessions()
         XCTAssertEqual(sessions.filter { $0.name == "claude-" + thread.id }.count, 1)
+    }
+
+    func testPickerTransportRejectsUnreviewedCommandsBeforeSSH() async throws {
+        let host = SavedHost(name: "Test", hostname: "127.0.0.1", port: 1, username: "test",
+                             fingerprint: "SHA256:" + String(repeating: "A", count: 43))
+        let session = "session_" + String(repeating: "1", count: 32)
+        let provider = ThreadProvider.codex
+        let valid = RuwacRequest.Parameters(session: session, name: provider.windowTitle, argv: provider.arguments)
+        var changed = valid
+        changed.argv = ["codex", "exec"]
+        for (enabled, params) in [(false, valid), (true, changed)] {
+            let connection = SavedSSHTransport(host: host, credential: .password("fixture"))
+            let transport = SavedSSHTransport.PaneChannel(session: connection, socket: host.socket, allowsThreadPicker: enabled)
+            let request = RuwacRequest(version: 0, id: UUID().uuidString, method: .openPicker,
+                                       params: params, operation: UUID().uuidString)
+            do {
+                _ = try await transport.exchange(ProtocolFrame.encode(JSONEncoder().encode(request)))
+                XCTFail("Unreviewed provider command was accepted")
+            } catch let error as SavedSSHError {
+                XCTAssertEqual(error, .remoteFailure)
+            }
+        }
     }
 
     private struct Fixture: Decodable {
