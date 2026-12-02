@@ -175,6 +175,18 @@ final class SavedSSHTransport: RuwacTransport {
         return path
     }
 
+    func outputEvents(socket: String? = nil) throws -> OutputSubscription {
+        let socket = socket ?? host.socket
+        guard !host.fingerprint.isEmpty, socket.hasPrefix("/"), socket.utf8.count <= 107,
+              !socket.containsISOControl else { throw SavedSSHError.remoteFailure }
+        let id = UUID().uuidString
+        let command = "exec python3 -u -c \(shellQuote(OutputEventRelay.script)) \(shellQuote(socket)) \(shellQuote(id))"
+        return OutputSubscription { observed in
+            _ = try await self.connection.run(input: Data(), command: command,
+                                              events: .init(id: id, observed: observed))
+        }
+    }
+
     private func shellQuote(_ argument: String) -> String {
         "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
@@ -248,21 +260,28 @@ final class SavedSSHTransport: RuwacTransport {
 private final class SSHConnection: @unchecked Sendable,
     NIOSSHClientServerAuthenticationDelegate, NIOSSHClientUserAuthenticationDelegate {
 
+    struct EventRequest: Sendable {
+        let id: String
+        let observed: @Sendable (UInt64) -> Void
+    }
+
     private final class Exchange: @unchecked Sendable {
         let id = UUID()
         let input: Data
         let command: String
         let reply: EventLoopPromise<Data>
         let timeout: TimeAmount
+        let events: EventRequest?
         // Only accessed by the owning connection's event loop.
         var child: (any Channel)?
         var timer: Scheduled<Void>?
         var finished = false
 
-        init(input: Data, command: String, timeout: TimeAmount, loop: any EventLoop) {
+        init(input: Data, command: String, timeout: TimeAmount, events: EventRequest?, loop: any EventLoop) {
             self.input = input
             self.command = command
             self.timeout = timeout
+            self.events = events
             reply = loop.makePromise()
         }
     }
@@ -285,9 +304,10 @@ private final class SSHConnection: @unchecked Sendable,
         self.credential = credential
     }
 
-    func run(input: Data, command: String, timeout: TimeAmount = .seconds(20)) async throws -> Data {
+    func run(input: Data, command: String, timeout: TimeAmount = .seconds(20),
+             events: EventRequest? = nil) async throws -> Data {
         try Task.checkCancellation()
-        let exchange = Exchange(input: input, command: command, timeout: timeout, loop: loop)
+        let exchange = Exchange(input: input, command: command, timeout: timeout, events: events, loop: loop)
         return try await withTaskCancellationHandler {
             loop.execute { self.submit(exchange) }
             let reply = try await exchange.reply.futureResult.get()
@@ -396,6 +416,19 @@ private final class SSHConnection: @unchecked Sendable,
             exchange.child = child
             return child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMapThrowing {
                 guard !exchange.finished else { throw CancellationError() }
+                if let events = exchange.events {
+                    try child.pipeline.syncOperations.addHandler(SSHOutputEvents(
+                        command: exchange.command, requestID: events.id, observed: { [weak exchange] revision in
+                            exchange?.timer?.cancel()
+                            exchange?.timer = nil
+                            events.observed(revision)
+                        }, failed: { [weak self, weak exchange] error in
+                            guard let self, let exchange else { return }
+                            self.finish(exchange, .failure(error))
+                        }
+                    ))
+                    return
+                }
                 try child.pipeline.syncOperations.addHandler(SSHDiscoveryReply(
                     command: exchange.command, input: exchange.input
                 ) { [weak self, weak exchange] outcome in
@@ -588,5 +621,68 @@ private final class SSHDiscoveryReply: ChannelDuplexHandler {
 
     func errorCaught(context: ChannelHandlerContext, error: any Error) {
         complete(.failure(SavedSSHError.remoteFailure))
+    }
+}
+
+private final class SSHOutputEvents: ChannelInboundHandler {
+    typealias InboundIn = SSHChannelData
+
+    private let command: String
+    private let observed: (UInt64) -> Void
+    private let failed: (any Error) -> Void
+    private var buffer = ByteBuffer()
+    private var decoder: OutputEventDecoder
+
+    init(command: String, requestID: String, observed: @escaping (UInt64) -> Void,
+         failed: @escaping (any Error) -> Void) {
+        self.command = command
+        self.observed = observed
+        self.failed = failed
+        decoder = OutputEventDecoder(requestID: requestID)
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        let channel = context.channel
+        channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
+            .whenFailure { [channel] _ in channel.close(promise: nil) }
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let incoming = unwrapInboundIn(data)
+        guard incoming.type == .channel, case .byteBuffer(var bytes) = incoming.data else { return }
+        buffer.writeBuffer(&bytes)
+        do {
+            while let size = buffer.getInteger(at: buffer.readerIndex, as: UInt32.self) {
+                guard (1...OutputEventDecoder.maximumPayload).contains(Int(size)) else {
+                    throw WireError.invalidFrame
+                }
+                guard buffer.readableBytes >= 4 + Int(size) else { break }
+                buffer.moveReaderIndex(forwardBy: 4)
+                guard let payload = buffer.readBytes(length: Int(size)) else { throw WireError.invalidFrame }
+                if let revision = try decoder.receive(Data(payload)) { observed(revision) }
+            }
+            buffer.discardReadBytes()
+        } catch {
+            failed(error)
+        }
+    }
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if event is ChannelFailureEvent {
+            failed(SavedSSHError.remoteFailure)
+        } else if let channelEvent = event as? ChannelEvent, case .inputClosed = channelEvent {
+            failed(SavedSSHError.remoteFailure)
+        } else {
+            context.fireUserInboundEventTriggered(event)
+        }
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        failed(SavedSSHError.remoteFailure)
+        context.fireChannelInactive()
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: any Error) {
+        failed(error)
     }
 }

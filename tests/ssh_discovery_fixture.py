@@ -19,6 +19,7 @@ from pathlib import Path
 import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from relay_frames import event_frame, relay_request
 from thread_daemon_fixture import ThreadFixture
 from live_ssh_pty import read_pty_request, reviewed_input_request
 
@@ -43,6 +44,8 @@ SHELL_PANE = "pane_" + "3" * 32
 MOVED_PANE = "pane_" + "4" * 32
 ORPHAN_PANE = "pane_" + "5" * 32
 REMOVED_PANE = "pane_" + "6" * 32
+
+INTERACTIVE.add("output-events")
 
 SESSIONS = [{"id": SESSION_ID, "name": "SSH fixture session", "size_policy": "legacy_minimum"}]
 WINDOWS = [
@@ -127,11 +130,12 @@ class Fixture(paramiko.ServerInterface):
     def check_channel_exec_request(self, channel, command):
         thread_fixture = self.thread_fixtures.get(self.username)
         is_thread_command = thread_fixture is not None and command == thread_fixture.command
-        accepted = command == COMMAND or is_thread_command
+        event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
+        accepted = command == COMMAND or is_thread_command or event_id is not None
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             with self.command_ready:
-                self.commands[channel.get_id()] = is_thread_command
+                self.commands[channel.get_id()] = (is_thread_command, event_id)
                 self.command_ready.notify_all()
         return accepted
 
@@ -142,11 +146,27 @@ INTERACTIVE.update({"changed-after-paste", "lost-enter"})
 class Terminal:
     def __init__(self):
         self.lock = threading.Lock()
+        self.event_capture = threading.Event()
+        self.event_closed = threading.Event()
         self.captures = {}
         self.dictation_commands = itertools.cycle(("agent-é", "agent-é", "agent-e\u0301"))
         self.jobs = {}
         self.entered = {}
         self.pasted = {}
+
+    def stream_events(self, channel, ident):
+        self.event_capture.clear()
+        self.event_closed.clear()
+        ack = event_frame({"version": 0, "id": ident, "result": {"subscribed": True, "revision": 4}})
+        channel.sendall(ack[:2])
+        channel.sendall(ack[2:])
+        if not self.event_capture.wait(8):
+            return
+        event = {"version": 0, "event": "state.changed", "revision": 4}
+        channel.sendall(event_frame(event) + event_frame(dict(event, revision=7)))
+        channel.settimeout(8)
+        if not channel.recv(1):
+            self.event_closed.set()
 
     def request(self, method, params, username, operation):
         with self.lock:
@@ -188,6 +208,9 @@ class Terminal:
             self.captures[username] = count
             if username == "refresh-ui":
                 return f"SSH running pane output\nRead-only capture {count}"
+            if username == "output-events":
+                self.event_capture.set()
+                return "Event channel closed" if self.event_closed.is_set() else "Event channel active"
             if username == "reconnect" and count == 5:
                 raise EOFError("simulated disconnection")
             return f"SSH running pane output\nLive tick {count}\nPaste receipts {self.pasted.get(username, 0)}\nEnter receipts {self.entered.get(username, 0)}"
@@ -289,7 +312,10 @@ def serve_channel(channel, fixture, audit, terminal):
                 channel_id = channel.get_id()
                 if not fixture.command_ready.wait_for(lambda: channel_id in fixture.commands, timeout=5):
                     return
-                is_thread_command = fixture.commands.pop(channel_id)
+                is_thread_command, event_id = fixture.commands.pop(channel_id)
+            if event_id is not None:
+                terminal.stream_events(channel, event_id)
+                return
             channel.settimeout(5)
             with channel.makefile("rb") as incoming:
                 body = incoming.read(LIMIT + 1)

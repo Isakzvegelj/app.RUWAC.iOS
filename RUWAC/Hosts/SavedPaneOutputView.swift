@@ -465,11 +465,14 @@ private struct SavedTerminalPaneView: View {
                 }
             }
 
+            let subscription = memory.live ? try? active.outputEvents(socket: route.socket) : nil
+            defer { subscription?.cancel() }
+            var refresh = OutputRefreshSchedule(subscription)
             try Task.checkCancellation()
             memory.snapshot = first
             checkedOutputAvailable = memory.deliveryNotice != nil
             while memory.live {
-                try await Task.sleep(for: .seconds(2))
+                try await refresh.wait()
                 let next = try await client.snapshot(of: terminal.pane, format: .ansi)
                 try Task.checkCancellation()
                 if next.text != memory.snapshot?.text || next.ended != memory.snapshot?.ended || next.format != memory.snapshot?.format {
