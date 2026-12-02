@@ -48,12 +48,12 @@ struct AgentDashboard: View {
             let pane = RuwacPane(id: job.pane, window: job.window, ended: job.ended)
             SavedPaneOutputView(host: host, workspace: workspace,
                                 session: RuwacSession(id: job.session, name: job.sessionName),
-                                terminal: TerminalSelection(pane: pane, title: title(for: job)),
+                                terminal: TerminalSelection(pane: pane, title: paneTitle(for: job)),
                                 initialRoute: selected.route, tabActions: tabActions, dashboardSelection: job)
         }
     }
 
-    private func title(for job: DashboardJob) -> String {
+    private func paneTitle(for job: DashboardJob) -> String {
         job.provider ?? (job.processName.isEmpty ? job.pane : job.processName)
     }
 
@@ -63,7 +63,7 @@ struct AgentDashboard: View {
                 ForEach(rows) { job in
                     NavigationLink(value: SelectedPane(route: route, job: job)) {
                         VStack(alignment: .leading) {
-                            Text(verbatim: title(for: job))
+                            Text(verbatim: paneTitle(for: job))
                             Text(verbatim: "\(job.sessionName) · \(job.windowName) · \(job.pane)")
                                 .font(.caption).foregroundStyle(.secondary)
                             if job.ended { Text("Ended").font(.caption) }
