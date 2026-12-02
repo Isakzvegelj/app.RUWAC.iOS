@@ -5,6 +5,7 @@ import SwiftUI
 final class SavedHostWorkspace {
     var path = NavigationPath()
     let access = SavedHostAccess()
+    let savedThreads = SavedThreadCache()
     @ObservationIgnored private var terminals: [TerminalKey: SavedTerminalWorkspace] = [:]
 
     private struct TerminalKey: Hashable {

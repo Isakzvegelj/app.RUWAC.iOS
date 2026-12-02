@@ -13,6 +13,7 @@ struct SavedThreadsView: View {
     @State private var query = ""
     @State private var showInternal = false
     @State private var rows: [SavedThread] = []
+    @State private var visibleFilter: SavedThreadCache.Filter?
     @State private var nextOffset: Int?
     @State private var warning: String?
     @State private var searched = false
@@ -33,6 +34,10 @@ struct SavedThreadsView: View {
         let query: String
         let offset: Int
         let showInternal: Bool
+
+        var filter: SavedThreadCache.Filter {
+            .init(provider: provider, query: query, includesInternal: showInternal)
+        }
     }
 
     private struct Review: Identifiable {
@@ -146,7 +151,7 @@ struct SavedThreadsView: View {
             .pickerStyle(.segmented)
             .onChange(of: provider) { _, _ in
                 query = ""
-                search()
+                search(useRecent: true)
             }
             TextField("Find thread or folder", text: $query)
                 .focused($queryFocused)
@@ -155,8 +160,10 @@ struct SavedThreadsView: View {
                 .submitLabel(.search)
                 .onSubmit { search() }
                 .onChange(of: query) { _, _ in
-                    guard lookup?.query != query else { return }
+                    let filter = currentFilter
+                    guard lookup?.filter != filter, visibleFilter != filter else { return }
                     lookup = nil
+                    visibleFilter = nil
                     rows = []
                     nextOffset = nil
                     warning = nil
@@ -164,7 +171,7 @@ struct SavedThreadsView: View {
                 }
             if provider == .codex {
                 Toggle("Show internal safety reviews", isOn: $showInternal)
-                    .onChange(of: showInternal) { _, _ in search() }
+                    .onChange(of: showInternal) { _, _ in search(useRecent: true) }
             }
             Button(transport == nil ? "Sign In" : "Search") {
                 if transport == nil { connect() } else { search() }
@@ -219,21 +226,31 @@ struct SavedThreadsView: View {
 
     private func authenticate(_ transport: SavedSSHTransport) {
         self.transport = transport
-        search()
+        search(useRecent: true)
     }
 
-    private func search(offset: Int = 0) {
+    private var currentFilter: SavedThreadCache.Filter {
+        .init(provider: provider, query: query, includesInternal: provider == .codex && showInternal)
+    }
+
+    private func search(offset: Int = 0, useRecent: Bool = false) {
         guard pending == nil else { return }
         queryFocused = false
         lookup = nil
         failure = nil
         if offset == 0 {
+            visibleFilter = nil
             rows = []
             nextOffset = nil
             warning = nil
             searched = false
         }
-        guard transport != nil else { return }
+        guard let transport else { return }
+        let filter = currentFilter
+        if useRecent, offset == 0, let page = workspace.savedThreads.recent(filter, on: transport) {
+            show(page, for: filter)
+            return
+        }
         guard query.unicodeScalars.count <= 200 else {
             failure = "Enter up to 200 characters to search."
             return
@@ -251,10 +268,10 @@ struct SavedThreadsView: View {
             guard lookup?.id == operation.id else { return }
             access.remember(transport)
             let existing = Set(rows.map(\.id))
-            rows += page.threads.filter { !existing.contains($0.id) }
-            nextOffset = page.nextOffset
-            warning = page.warning
-            searched = true
+            let loaded = SavedThreadCache.Page(rows: rows + page.threads.filter { !existing.contains($0.id) },
+                                                nextOffset: page.nextOffset, warning: page.warning)
+            workspace.savedThreads.remember(loaded, for: operation.filter, on: transport)
+            show(loaded, for: operation.filter)
         } catch {
             if !Task.isCancelled, lookup?.id == operation.id {
                 if (error as? SavedSSHError)?.requiresReconnect == true {
@@ -264,6 +281,14 @@ struct SavedThreadsView: View {
                 failure = error.localizedDescription
             }
         }
+    }
+
+    private func show(_ page: SavedThreadCache.Page, for filter: SavedThreadCache.Filter) {
+        visibleFilter = filter
+        rows = page.rows
+        nextOffset = page.nextOffset
+        warning = page.warning
+        searched = true
     }
 
     private func prepare(_ review: Review, using transport: SavedSSHTransport) async {
