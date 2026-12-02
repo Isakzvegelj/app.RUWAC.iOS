@@ -3,6 +3,7 @@ import SwiftUI
 
 @Observable
 private final class SavedPaneMemory {
+    var observedHost: SavedHost?
     var snapshot: PaneSnapshot?
     var identity: TerminalJob?
     var draft = ""
@@ -91,6 +92,7 @@ private struct SavedTerminalPaneView: View {
         let id = UUID()
         let proposal: ProposedInput
         let transport: SavedSSHTransport
+        let socket: String
     }
 
     private var canPickSession: Bool {
@@ -172,7 +174,7 @@ private struct SavedTerminalPaneView: View {
         .onDisappear {
             suspendDictation()
             if let transcriptTarget {
-                paneTranscripts.save(dictation.transcript, host: host, job: transcriptTarget)
+                paneTranscripts.save(dictation.transcript, host: memory.observedHost ?? host, job: transcriptTarget)
             }
         }
         .sheet(isPresented: $passwordPrompt) {
@@ -293,7 +295,9 @@ private struct SavedTerminalPaneView: View {
         defer { if transcriptReview == review { transcriptReview = nil } }
         guard let target = job, let transport, dictation.phase == .idle, tabActive, scenePhase == .active else { return }
         let recording = dictation
-        let client = RuwacClient(transport: transport)
+        let client = RuwacClient(transport: SavedSSHTransport.PaneChannel(
+            session: transport, socket: memory.observedHost?.socket ?? host.socket
+        ))
         do {
             try await client.verify(target, session: session, pane: terminal.pane)
             try Task.checkCancellation()
@@ -421,8 +425,16 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func observe(using active: SavedSSHTransport) async {
-        let client = RuwacClient(transport: active)
         do {
+            let route: SavedHost
+            if let observedHost = memory.observedHost {
+                route = observedHost
+            } else {
+                route = try await active.resolvedPaneHost()
+                try Task.checkCancellation()
+                memory.observedHost = route
+            }
+            let client = RuwacClient(transport: SavedSSHTransport.PaneChannel(session: active, socket: route.socket))
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard !first.ended, !terminal.pane.ended else {
@@ -438,7 +450,7 @@ private struct SavedTerminalPaneView: View {
                     try Task.checkCancellation()
                     if let identity = memory.identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
-                        if let restored = paneTranscripts.restoredTranscript(host: host, previous: transcriptTarget,
+                        if let restored = paneTranscripts.restoredTranscript(host: route, previous: transcriptTarget,
                                                                              current: current, pending: dictation.transcript) {
                             dictation.cancel()
                             dictationNotice = nil
@@ -482,7 +494,7 @@ private struct SavedTerminalPaneView: View {
 
     private func confirmSend() {
         guard inputEnabled, let proposed, job == proposed.target, let transport else { return }
-        pending = PendingInput(proposal: proposed, transport: transport)
+        pending = PendingInput(proposal: proposed, transport: transport, socket: memory.observedHost?.socket ?? host.socket)
         self.proposed = nil
     }
 
@@ -494,7 +506,9 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func deliver(_ action: PendingInput) async {
-        let client = RuwacClient(transport: SavedSSHTransport.ReviewedInputChannel(session: action.transport))
+        let client = RuwacClient(transport: SavedSSHTransport.PaneChannel(
+            session: action.transport, socket: action.socket, allowsTerminalInput: true
+        ))
         defer { pending = nil }
         do {
             try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
