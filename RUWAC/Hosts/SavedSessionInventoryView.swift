@@ -22,6 +22,9 @@ struct SavedSessionInventoryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ConnectionTabsMenu(actions: tabActions) }
         }
+        .navigationDestination(for: ThreadPickerDestination.self) { _ in
+            ThreadPickerView(host: host, workspace: workspace, session: session)
+        }
         .navigationDestination(for: TerminalSelection.self) { terminal in
             SavedPaneOutputView(host: host, workspace: workspace, session: session, terminal: terminal, tabActions: tabActions)
         }
@@ -29,9 +32,7 @@ struct SavedSessionInventoryView: View {
 
     private func inventory(_ windows: [SessionWindow]) -> some View {
         List {
-            NavigationLink {
-                ThreadPickerView(host: host, access: access, session: session)
-            } label: {
+            NavigationLink(value: ThreadPickerDestination.picker) {
                 Label("Open Provider Picker", systemImage: "bubble.left.and.bubble.right")
             }
             if windows.isEmpty {

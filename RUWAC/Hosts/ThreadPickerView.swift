@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum ThreadPickerDestination: Hashable {
+    case picker
+}
+
 struct ThreadPickerView: View {
     private struct Lookup: Identifiable {
         let id = UUID()
@@ -13,7 +17,8 @@ struct ThreadPickerView: View {
     }
 
     let host: SavedHost
-    let access: SavedHostAccess
+    let workspace: SavedHostWorkspace
+    private var access: SavedHostAccess { workspace.access }
     let session: RuwacSession
     @Environment(\.scenePhase) private var scenePhase
     @State private var provider = ThreadProvider.codex
@@ -44,7 +49,7 @@ struct ThreadPickerView: View {
             .disabled(lookup != nil || attempt != nil || opened != nil || uncertain)
             if let opened {
                 NavigationLink("Open \(opened.terminal.title)") {
-                    SavedPaneOutputView(host: host, access: access, session: session, terminal: opened.terminal,
+                    SavedPaneOutputView(host: host, workspace: workspace, session: session, terminal: opened.terminal,
                                         initialRoute: opened.host)
                 }
             }

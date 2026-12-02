@@ -12,6 +12,22 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchHostsKeepsTheReviewedDashboardPaneAndDraft() throws {
+        let app = try openDashboardPane(username: "dashboard-tabs", secondHost: true)
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("unsent agent draft")
+        try tapWhenReady(app.buttons["Connection Tabs"])
+        try tapWhenReady(app.buttons["open-host-second-fixture"])
+        XCTAssertTrue(app.buttons["host-tab-second-fixture"].isSelected)
+        XCTAssertFalse(draft.exists)
+        try tapWhenReady(app.buttons["host-tab-ssh-fixture"])
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "unsent agent draft")
+        XCTAssertTrue(waitForLabel(app.staticTexts["snapshot-output"], containing: "SSH running pane output"))
+    }
+
+    @MainActor
     func testDashboardRequiresRefreshWhenTheSelectedAgentChanges() throws {
         let app = try openDashboardPane(username: "dashboard-replaced")
         XCTAssertTrue(app.staticTexts["This dashboard row changed. Return to Agents and Panes and refresh before opening it."].waitForExistence(timeout: 12))
@@ -36,9 +52,10 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
-    private func openDashboardPane(username: String) throws -> XCUIApplication {
+    private func openDashboardPane(username: String, secondHost: Bool = false) throws -> XCUIApplication {
         let fixture = try Fixture.read()
-        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: username)
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: username,
+                                    secondHost: secondHost)
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
         let dashboard = app.buttons["Agents and Panes"]
