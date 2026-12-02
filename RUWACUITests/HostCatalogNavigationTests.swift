@@ -34,6 +34,26 @@ final class HostCatalogNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testSupportShowsDiagnosticsAndRequiresFeedbackReview() {
+        let app = isolatedApp()
+        app.launch()
+        let support = app.buttons["About and Support"]
+        XCTAssertTrue(support.waitForExistence(timeout: 12))
+        support.tap()
+        let diagnostics = app.staticTexts["support-diagnostics"]
+        XCTAssertTrue(diagnostics.waitForExistence(timeout: 12))
+        XCTAssertTrue(diagnostics.label.contains("RUWAC"))
+        XCTAssertTrue(diagnostics.label.contains("Device family"))
+
+        let feedback = app.buttons["Report a Problem"]
+        XCTAssertTrue(feedback.waitForExistence(timeout: 12))
+        feedback.tap()
+        let reviewed = app.switches["Include diagnostics"]
+        XCTAssertTrue(reviewed.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Share Report"].isEnabled)
+    }
+
+    @MainActor
     func testImportOpensNativeFilesPickerAndCanCancel() {
         let app = isolatedApp()
         app.launch()
