@@ -214,7 +214,7 @@ private struct SavedTerminalPaneView: View {
             }
         }
         .sheet(isPresented: $passwordPrompt) {
-            SSHPasswordSheet(login: host.login) { connect(.init(host: host, credential: .password($0))) }
+            SSHPasswordSheet(host: host, connect: connect)
         }
         .sheet(isPresented: $showingSessions) { sessionsPicker }
         .sheet(isPresented: $showingKeyPreferences) {
@@ -467,7 +467,9 @@ private struct SavedTerminalPaneView: View {
     private func reconnect() {
         guard pending == nil, !memory.attachingImage else { return }
         suspendDictation()
-        if host.auth == .password {
+        if let saved = SavedHostPassword.connection(for: host) {
+            connect(saved)
+        } else if host.auth == .password {
             passwordPrompt = true
         } else {
             do { connect(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }

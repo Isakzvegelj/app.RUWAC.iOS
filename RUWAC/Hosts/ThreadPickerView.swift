@@ -70,7 +70,7 @@ struct ThreadPickerView: View {
             Text(verbatim: "\(checked.route.login) · \(checked.session.name)\n\(checked.route.socket)\n\(checked.provider.arguments.joined(separator: " "))")
         }
         .sheet(isPresented: $authenticating) {
-            SSHPasswordSheet(login: host.login) { password in start(.init(host: host, credential: .password(password))) }
+            SSHPasswordSheet(host: host, connect: start)
         }
         .task(id: lookup?.id) {
             guard let lookup else { return }
@@ -111,6 +111,7 @@ struct ThreadPickerView: View {
     private func requestReview() {
         issue = nil
         if let current = access.current(for: host) { start(current) }
+        else if let saved = SavedHostPassword.connection(for: host) { start(saved) }
         else if host.auth == .password { authenticating = true }
         else {
             do { start(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }

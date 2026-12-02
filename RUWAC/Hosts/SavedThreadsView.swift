@@ -109,8 +109,8 @@ struct SavedThreadsView: View {
             await resume(pending, using: transport)
         }
         .sheet(isPresented: $enteringPassword) {
-            SSHPasswordSheet(login: host.login, explanation: "Sign in to search saved threads on this account.",
-                             connect: { authenticate(.init(host: host, credential: .password($0))) })
+            SSHPasswordSheet(host: host, explanation: "Sign in to search saved threads on this account.",
+                             connect: authenticate)
         }
         .alert("Resume this \(selected?.provider.name ?? provider.name) thread?",
                isPresented: $confirmResume, presenting: selected) { selection in
@@ -207,7 +207,9 @@ struct SavedThreadsView: View {
 
     private func connect() {
         guard !host.fingerprint.isEmpty else { failure = SavedSSHError.hostKeyUnavailable.localizedDescription; return }
-        if host.auth == .password {
+        if let saved = SavedHostPassword.connection(for: host) {
+            authenticate(saved)
+        } else if host.auth == .password {
             enteringPassword = true
         } else {
             do { authenticate(.init(host: host, credential: .phoneKey(try PhoneSSHKey.load()))) }

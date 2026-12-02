@@ -74,13 +74,15 @@ struct SavedHostRead<Value, Content: View>: View {
             }
         }
         .sheet(isPresented: $askingForPassword) {
-            SSHPasswordSheet(login: host.login) { start(.init(host: host, credential: .password($0))) }
+            SSHPasswordSheet(host: host, connect: start)
         }
     }
 
     private func discover() {
         if let current = access.current(for: host) {
             start(current)
+        } else if let saved = SavedHostPassword.connection(for: host) {
+            start(saved)
         } else if host.auth == .password {
             askingForPassword = true
         } else {

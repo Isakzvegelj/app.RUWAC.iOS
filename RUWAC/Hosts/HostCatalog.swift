@@ -62,6 +62,7 @@ final class HostCatalog {
         guard updated != reviewed else { return }
         var revised = hosts
         revised[index] = updated
+        try discardPassword(for: reviewed, unlessMatching: updated)
         try persist(revised)
     }
 
@@ -69,6 +70,7 @@ final class HostCatalog {
         let index = try indexOfReviewedHost(reviewed)
         var revised = hosts
         revised.remove(at: index)
+        try discardPassword(for: reviewed, unlessMatching: nil)
         try persist(revised)
     }
 
@@ -97,7 +99,19 @@ final class HostCatalog {
             throw HostCatalogError.message("Saved hosts changed during review. Choose the JSON file again.")
         }
         let merged = try review.plan.applying(to: hosts, approveCorrections: approveCorrections)
-        if merged != hosts { try persist(merged) }
+        guard merged != hosts else { return }
+        let replacements = Dictionary(uniqueKeysWithValues: merged.map { ($0.id, $0) })
+        for host in hosts {
+            try discardPassword(for: host, unlessMatching: replacements[host.id])
+        }
+        try persist(merged)
+    }
+
+    private func discardPassword(for host: SavedHost, unlessMatching replacement: SavedHost?) throws {
+        guard SavedHostPassword.canStore(host) else { return }
+        if let replacement, SavedHostPassword.canStore(replacement),
+           SavedHostPassword.Scope(host) == SavedHostPassword.Scope(replacement) { return }
+        try SavedHostPassword.forget(host)
     }
 
     private func indexOfReviewedHost(_ host: SavedHost) throws -> Int {

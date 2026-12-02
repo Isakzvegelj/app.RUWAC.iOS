@@ -32,6 +32,7 @@ struct SavedHostConnectionView: View {
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
     @State private var failure: String?
+    @State private var passwordSaved = false
     @State private var showingThreads = false
 
     var body: some View {
@@ -80,6 +81,13 @@ struct SavedHostConnectionView: View {
                 }
                 if host.auth == .phoneKey {
                     Button("Show Phone SSH Key", action: showPublicKey)
+                } else if passwordSaved {
+                    Button("Forget Saved Password", systemImage: "key.slash", role: .destructive) {
+                        do {
+                            try SavedHostPassword.forget(host)
+                            passwordSaved = false
+                        } catch { failure = error.localizedDescription }
+                    }
                 }
             }
             Section("Manage saved host") {
@@ -90,6 +98,12 @@ struct SavedHostConnectionView: View {
                 }
                 .accessibilityIdentifier(tabActive ? "remove-saved-host" : "")
             }
+        }
+        .onAppear { passwordSaved = SavedHostPassword.isSaved(for: host) }
+        .onReceive(NotificationCenter.default.publisher(for: .savedHostPasswordChanged)) { change in
+            guard change.object as? String == host.id else { return }
+            passwordSaved = SavedHostPassword.isSaved(for: host)
+            if let issue = change.userInfo?["error"] as? String { failure = issue }
         }
         .accessibilityHidden(!tabActive)
         .navigationTitle(host.name)
@@ -125,7 +139,7 @@ struct SavedHostConnectionView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .password:
-                SSHPasswordSheet(login: host.login) { start(.init(host: host, credential: .password($0))) }
+                SSHPasswordSheet(host: host) { start($0) }
             case .fingerprint(let fingerprint):
                 SSHFingerprintSheet(address: host.address, fingerprint: fingerprint) {
                     do {
@@ -158,6 +172,8 @@ struct SavedHostConnectionView: View {
             start(nil)
         } else if let current = access.current(for: host) {
             start(current)
+        } else if let saved = SavedHostPassword.connection(for: host) {
+            start(saved)
         } else if host.auth == .password {
             sheet = .password
         } else {
@@ -190,6 +206,7 @@ struct SavedHostConnectionView: View {
                 guard request?.id == operation.id else { return }
                 access.remember(transport)
                 sessions = found
+                passwordSaved = SavedHostPassword.isSaved(for: host)
             } else {
                 let fingerprint = try await SavedSSHTransport.fingerprint(for: host)
                 try Task.checkCancellation()
@@ -204,20 +221,28 @@ struct SavedHostConnectionView: View {
 }
 
 struct SSHPasswordSheet: View {
-    let login: String
-    var explanation: LocalizedStringKey = "Enter the password for this discovery."
-    let connect: (String) -> Void
+    let host: SavedHost
+    var explanation: LocalizedStringKey = "Enter the SSH password for this account."
+    let connect: (SavedSSHTransport) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
+    @State private var rememberPassword = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Text(verbatim: login)
+                Text(verbatim: host.login)
                 SecureField("SSH password", text: $password)
                     .accessibilityIdentifier("ssh-password")
                 Text(explanation)
                     .foregroundStyle(.secondary)
+                if SavedHostPassword.canStore(host) {
+                    Toggle("Save Password in Keychain", isOn: $rememberPassword)
+                    if rememberPassword {
+                        Text("Use the saved password for this verified host while this device is unlocked.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .navigationTitle("SSH Sign-In")
             .navigationBarTitleDisplayMode(.inline)
@@ -228,7 +253,7 @@ struct SSHPasswordSheet: View {
                         let secret = password
                         password = ""
                         dismiss()
-                        connect(secret)
+                        connect(SavedHostPassword.connection(for: host, password: secret, remember: rememberPassword))
                     }
                     .disabled(password.isEmpty)
                     .accessibilityIdentifier("ssh-submit-password")

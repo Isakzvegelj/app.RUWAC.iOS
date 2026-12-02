@@ -49,16 +49,19 @@ enum SSHCredential: Sendable {
     case phoneKey(NIOSSHPrivateKey)
 }
 
+typealias SSHAuthenticationFeedback = @Sendable (Result<Void, SavedSSHError>) -> Void
+
 final class SavedSSHTransport: RuwacTransport {
     let host: SavedHost
     private let connection: SSHConnection
 
     private let allowsTerminalInput: Bool
 
-    init(host: SavedHost, credential: SSHCredential, allowsTerminalInput: Bool = false) {
+    init(host: SavedHost, credential: SSHCredential, allowsTerminalInput: Bool = false,
+         authenticationFeedback: SSHAuthenticationFeedback? = nil) {
         self.allowsTerminalInput = allowsTerminalInput
         self.host = host
-        connection = SSHConnection(host: host, credential: credential)
+        connection = SSHConnection(host: host, credential: credential, authenticationFeedback: authenticationFeedback)
     }
 
     deinit { connection.disconnect() }
@@ -351,13 +354,15 @@ private final class SSHConnection: @unchecked Sendable,
     private var connecting = false
     private var verifiedHostKey = false
     private var reachedSession = false
+    private var authenticationFeedback: SSHAuthenticationFeedback?
     private var verificationError: SavedSSHError?
     private var connectionError: SavedSSHError?
     private var exchanges: [UUID: Exchange] = [:]
 
-    init(host: SavedHost, credential: SSHCredential?) {
+    init(host: SavedHost, credential: SSHCredential?, authenticationFeedback: SSHAuthenticationFeedback? = nil) {
         self.host = host
         self.credential = credential
+        self.authenticationFeedback = authenticationFeedback
     }
 
     func run(input: Data, command: String, timeout: TimeAmount = .seconds(20),
@@ -469,6 +474,7 @@ private final class SSHConnection: @unchecked Sendable,
                 return child.eventLoop.makeFailedFuture(SavedSSHError.remoteFailure)
             }
             self.reachedSession = true
+            self.finishAuthentication(.success(()))
             exchange.child = child
             return child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).flatMapThrowing {
                 guard !exchange.finished else { throw CancellationError() }
@@ -522,12 +528,19 @@ private final class SSHConnection: @unchecked Sendable,
         guard connectionError == nil else { return }
         let reason = verificationError ?? error
         connectionError = reason
+        finishAuthentication(.failure(reason))
         credential = nil
         handler = nil
         let channel = parent
         parent = nil
         for exchange in Array(exchanges.values) { finish(exchange, .failure(reason)) }
         channel?.close(promise: nil)
+    }
+
+    private func finishAuthentication(_ result: Result<Void, SavedSSHError>) {
+        let feedback = authenticationFeedback
+        authenticationFeedback = nil
+        feedback?(result)
     }
 
     private func finish(_ exchange: Exchange, _ outcome: Result<Data, any Error>) {
