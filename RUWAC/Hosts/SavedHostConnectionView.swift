@@ -80,6 +80,12 @@ struct SavedHostConnectionView: View {
             Section {
                 Button("Saved Threads", systemImage: "list.bullet.rectangle") { showingThreads = true }
                     .disabled(host.username.isEmpty || host.fingerprint.isEmpty)
+                if !host.fingerprint.isEmpty, !host.username.isEmpty, host.executable == SavedHost.defaultExecutable {
+                    NavigationLink(value: RemotePackagesDestination.packages) {
+                        Label("RUWAC Packages", systemImage: "shippingbox")
+                    }
+                    .accessibilityIdentifier("host-ruwac-packages")
+                }
             }
             Section("Connection details") {
                 HostMetadataRows(host: host)
@@ -107,11 +113,6 @@ struct SavedHostConnectionView: View {
                 }
             }
             Section("Manage saved host") {
-                if !host.fingerprint.isEmpty, !host.username.isEmpty, host.executable == SavedHost.defaultExecutable {
-                    NavigationLink(value: RemotePackagesDestination.packages) {
-                        Label("RUWAC Packages", systemImage: "shippingbox")
-                    }
-                }
                 Button("Edit Host", systemImage: "pencil", action: editHost)
                     .accessibilityIdentifier(tabActive ? "edit-saved-host" : "")
                 Button(role: .destructive, action: removeHost) {

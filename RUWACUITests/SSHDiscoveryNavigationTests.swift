@@ -245,8 +245,8 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "package-fixture",
                                     executable: "ruwac")
-        let packages = app.buttons["RUWAC Packages"]
-        for _ in 0..<2 where !packages.exists { app.swipeUp() }
+        XCTAssertTrue(app.buttons["Discover Sessions"].waitForExistence(timeout: 12))
+        let packages = app.buttons["host-ruwac-packages"]
         try tapWhenReady(packages)
         try signIn(app, password: fixture.password)
         let review = app.buttons["Review Package Maintenance"]
