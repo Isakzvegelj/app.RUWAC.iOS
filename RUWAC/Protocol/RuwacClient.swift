@@ -266,6 +266,27 @@ struct RuwacClient: Sendable {
         }
     }
 
+    func submitPicker(_ action: TerminalPickerInput, to target: TerminalJob,
+                      session: RuwacSession, pane: RuwacPane) async throws {
+        guard (action.key == .enter && action.count == 1) ||
+              ((action.key == .up || action.key == .down) && (1...20).contains(action.count)) else {
+            throw TerminalInputError.pickerChanged
+        }
+        try await verify(target, session: session, pane: pane)
+        let current = try await snapshot(of: pane, format: .ansi)
+        guard !current.ended, Data(current.text.utf8) == action.expectedOutput else {
+            throw TerminalInputError.pickerChanged
+        }
+        for index in 0..<action.count {
+            do {
+                try await submit(.key(action.key), to: target, session: session, pane: pane)
+            } catch {
+                if index > 0 { throw TerminalInputError.deliveryUncertain }
+                throw error
+            }
+        }
+    }
+
     private func queueText(_ text: String, pane: RuwacPane, operation: String) async throws {
         let receipt: PasteReceipt = try await request(.sendText, .init(pane: pane.id, text: text), operation: operation)
         guard receipt.queuedBytes == text.utf8.count else { throw WireError.invalidReply }

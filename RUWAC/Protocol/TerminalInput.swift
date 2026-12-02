@@ -123,13 +123,14 @@ enum TerminalKey: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum TerminalInputError: LocalizedError, Equatable {
-    case targetChanged, processReplaced, invalidDraft, pasteQueuedWithoutEnter, deliveryUncertain
+    case targetChanged, processReplaced, invalidDraft, pickerChanged, pasteQueuedWithoutEnter, deliveryUncertain
 
     var errorDescription: String? {
         switch self {
         case .targetChanged: "The terminal or its foreground process changed. Reconnect and verify the target."
         case .processReplaced: "This pane’s process was replaced. Go back and choose the terminal again."
         case .invalidDraft: "Enter plain text under 32 KiB. Only tabs and line breaks are allowed as control characters."
+        case .pickerChanged: "The picker changed. Refresh output and choose again."
         case .pasteQueuedWithoutEnter: "The terminal queued the paste. Enter was withheld because the app couldn’t verify the target again. Check the draft before sending more input."
         case .deliveryUncertain: "Input may have reached the terminal. Check the output before sending anything else."
         }
@@ -139,7 +140,7 @@ enum TerminalInputError: LocalizedError, Equatable {
 extension TerminalInputError {
     var requiresDraftInspection: Bool {
         switch self {
-        case .targetChanged, .processReplaced, .invalidDraft: false
+        case .targetChanged, .processReplaced, .invalidDraft, .pickerChanged: false
         default: true
         }
     }

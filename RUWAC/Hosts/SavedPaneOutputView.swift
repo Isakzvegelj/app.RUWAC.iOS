@@ -119,6 +119,7 @@ private struct SavedTerminalPaneView: View {
     private struct ProposedInput {
         let input: TerminalInput
         let target: TerminalJob
+        var picker: TerminalPickerInput?
     }
 
     private struct PendingInput: Identifiable {
@@ -259,14 +260,17 @@ private struct SavedTerminalPaneView: View {
         } message: {
             Text("Open a blank window in \(session.name) on \(host.login). The current terminal and its draft stay open.")
         }
-        .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
+        .confirmationDialog(proposed?.picker?.key == .enter ? "Choose this option?" : "Send to this terminal?",
+                            isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)
             Button("Cancel", role: .cancel) { proposed = nil }
         } message: {
             if let foreground = proposed?.target.foreground {
                 let process = "\(terminal.title)\n\(foreground.command) (PID \(foreground.pid))"
                 let destination = foreground.cwd.map { process + "\n" + $0 } ?? process
-                if let text = proposed?.input.draft {
+                if let picker = proposed?.picker {
+                    Text(verbatim: destination + "\n\n" + picker.title)
+                } else if let text = proposed?.input.draft {
                     Text(verbatim: destination + "\n\n" + text)
                 } else {
                     Text(verbatim: destination)
@@ -392,6 +396,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private var confirmationTitle: String {
+        if proposed?.picker?.key == .enter { return "Choose" }
         if case .key(let key) = proposed?.input { return "Send \(key.label)" }
         if case .text(_, false) = proposed?.input { return "Paste Without Enter" }
         return "Paste and Send Enter"
@@ -435,6 +440,7 @@ private struct SavedTerminalPaneView: View {
                 }
             }
             if memory.snapshot?.ended == false {
+                pickerControls
                 if job?.acceptsInput == true || !memory.draft.isEmpty || !dictation.transcript.isEmpty || dictation.phase != .idle {
                     TextField("Terminal input", text: $memory.draft, axis: .vertical)
                         .focused($drafting)
@@ -637,13 +643,36 @@ private struct SavedTerminalPaneView: View {
         }
     }
 
+    @ViewBuilder private var pickerControls: some View {
+        if let snapshot = memory.snapshot, let agentName,
+           let provider: ThreadProvider = agentName.contains("claude") ? .claude :
+               (agentName.contains("codex") ? .codex : nil) {
+            let plainText = TerminalOutput(snapshot.text, format: snapshot.format).plainText
+            let options = TerminalPickerChoices.choices(plainText, provider: provider)
+            if !options.isEmpty {
+                Menu("Picker Options", systemImage: "list.bullet") {
+                    ForEach(options) { choice in
+                        Button {
+                            if let input = TerminalPickerChoices.input(for: choice, in: options, snapshot: snapshot) {
+                                propose(.key(input.key), picker: input)
+                            }
+                        } label: {
+                            Label(choice.title, systemImage: choice.highlighted ? "checkmark.circle.fill" : "circle")
+                        }
+                    }
+                }
+                .disabled(!inputEnabled)
+            }
+        }
+    }
+
     private var agentName: String? { job?.foreground?.command.lowercased() }
     private var isClaude: Bool { agentName?.contains("claude") == true }
 
-    private func propose(_ input: TerminalInput) {
+    private func propose(_ input: TerminalInput, picker: TerminalPickerInput? = nil) {
         guard inputEnabled, let job else { return }
-        proposed = ProposedInput(input: input, target: job)
-        if case .key(let key) = input, !TerminalKeyPreferences.keys(in: confirmedKeys).contains(key) {
+        proposed = ProposedInput(input: input, target: job, picker: picker)
+        if case .key(let key) = input, picker?.key != .enter, !TerminalKeyPreferences.keys(in: confirmedKeys).contains(key) {
             confirmSend()
         } else {
             confirming = true
@@ -669,7 +698,11 @@ private struct SavedTerminalPaneView: View {
         ))
         defer { pending = nil }
         do {
-            try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
+            if let picker = action.proposal.picker {
+                try await client.submitPicker(picker, to: action.proposal.target, session: session, pane: terminal.pane)
+            } else {
+                try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
+            }
             if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(memory.draft.utf8) { memory.draft = "" }
             if transport != nil { refresh() }
         } catch let error as TerminalInputError where error.requiresDraftInspection {
