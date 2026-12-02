@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.2.17i1 - 2026-12-02 - ios
+- Port Android 0.2.17 terminal behavior with recent provider results, reviewed shell windows, shared Fedora package maintenance, and Apple on-device long-form dictation.
+- Move the exact foreground provider highlight and review the selected prompt before pressing Enter.
+- Include connection and audio permission status in reviewable diagnostics.
+
 ## v0.2.15i5 - 2026-12-02 - ios
 - Make host switches reliable after closing the chooser. Add configurable terminal key confirmations, device key enrollment, opt-in SSH passwords in Keychain, and reviewable feedback.
 
