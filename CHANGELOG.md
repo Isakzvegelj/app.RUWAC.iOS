@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.15i3 - 2026-12-02 - ios
+- Reuse verified SSH connections and bind terminal input, live events, and reviewed thread resume to the observed RUWAC socket.
+
 ## v0.2.15i2 - 2026-12-02 - ios
 - Package on-device terminal dictation for internal TestFlight. Physical microphone verification is pending.
 
