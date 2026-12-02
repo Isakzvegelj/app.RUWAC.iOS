@@ -2,12 +2,13 @@ import SwiftUI
 
 struct SavedSessionInventoryView: View {
     let host: SavedHost
-    let access: SavedHostAccess
+    let workspace: SavedHostWorkspace
     let session: RuwacSession
+    let tabActions: ConnectionTabActions?
 
     var body: some View {
         SavedHostRead(
-            host: host, access: access, title: session.name, loadTitle: "Load Windows and Panes",
+            host: host, access: workspace.access, title: session.name, loadTitle: "Load Windows and Panes",
             loadingTitle: "Loading Windows and Panes…", failureTitle: "Couldn’t Load Inventory",
             loadValue: { try await $0.inventory(in: session) }
         ) { windows, refresh in
@@ -18,8 +19,11 @@ struct SavedSessionInventoryView: View {
                     }
                 }
         }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { ConnectionTabsMenu(actions: tabActions) }
+        }
         .navigationDestination(for: TerminalSelection.self) { terminal in
-            SavedPaneOutputView(host: host, access: access, session: session, terminal: terminal)
+            SavedPaneOutputView(host: host, workspace: workspace, session: session, terminal: terminal, tabActions: tabActions)
         }
     }
 

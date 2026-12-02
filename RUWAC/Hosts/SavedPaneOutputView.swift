@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 @Observable
-private final class SavedPaneMemory {
+final class SavedPaneMemory {
     var observedHost: SavedHost?
     var snapshot: PaneSnapshot?
     var identity: TerminalJob?
@@ -12,36 +12,21 @@ private final class SavedPaneMemory {
     var deliveryNotice: String?
 }
 
-struct SavedPaneOutputView: View {
-    let host: SavedHost
-    let access: SavedHostAccess
-    let showsThreads: Bool
-    @State private var active: SavedTerminalDestination
-    @State private var memories: [SavedTerminalDestination.ID: SavedPaneMemory]
-    @State private var inventory = SavedTerminalInventory()
+@MainActor
+@Observable
+final class SavedTerminalWorkspace {
+    private(set) var active: SavedTerminalDestination
+    private(set) var memories: [SavedTerminalDestination.ID: SavedPaneMemory]
+    let inventory = SavedTerminalInventory()
 
-    init(host: SavedHost, access: SavedHostAccess, session: RuwacSession, terminal: TerminalSelection,
-         showsThreads: Bool = true, initialRoute: SavedHost? = nil) {
-        self.host = host
-        self.access = access
-        self.showsThreads = showsThreads
-        let initial = SavedTerminalDestination(session: session, terminal: terminal)
-        _active = State(initialValue: initial)
+    init(_ initial: SavedTerminalDestination, route: SavedHost?) {
+        active = initial
         let memory = SavedPaneMemory()
-        memory.observedHost = initialRoute
-        _memories = State(initialValue: [initial.id: memory])
+        memory.observedHost = route
+        memories = [initial.id: memory]
     }
 
-    var body: some View {
-        if let memory = memories[active.id] {
-            SavedTerminalPaneView(host: host, access: access, session: active.session, terminal: active.terminal,
-                                  showsThreads: showsThreads,
-                                  memory: memory, inventory: inventory, selectTerminal: select)
-                .id(active.id)
-        }
-    }
-
-    private func select(_ destination: SavedTerminalDestination) {
+    func select(_ destination: SavedTerminalDestination) {
         guard destination.id != active.id else { return }
         if memories[destination.id] == nil {
             let memory = SavedPaneMemory()
@@ -52,12 +37,41 @@ struct SavedPaneOutputView: View {
     }
 }
 
+struct SavedPaneOutputView: View {
+    let host: SavedHost
+    let workspace: SavedHostWorkspace
+    let showsThreads: Bool
+    let tabActions: ConnectionTabActions?
+    private let terminal: SavedTerminalWorkspace
+
+    init(host: SavedHost, workspace: SavedHostWorkspace, session: RuwacSession, terminal: TerminalSelection,
+         showsThreads: Bool = true, initialRoute: SavedHost? = nil, tabActions: ConnectionTabActions? = nil) {
+        self.host = host
+        self.workspace = workspace
+        self.showsThreads = showsThreads
+        self.tabActions = tabActions
+        self.terminal = workspace.terminal(.init(session: session, terminal: terminal), route: initialRoute)
+    }
+
+    var body: some View {
+        let active = terminal.active
+        if let memory = terminal.memories[active.id] {
+            SavedTerminalPaneView(host: host, workspace: workspace, session: active.session, terminal: active.terminal,
+                                  showsThreads: showsThreads, tabActions: tabActions, memory: memory,
+                                  inventory: terminal.inventory, selectTerminal: terminal.select)
+                .id(active.id)
+        }
+    }
+}
+
 private struct SavedTerminalPaneView: View {
     let host: SavedHost
-    let access: SavedHostAccess
+    let workspace: SavedHostWorkspace
+    private var access: SavedHostAccess { workspace.access }
     let session: RuwacSession
     let terminal: TerminalSelection
     let showsThreads: Bool
+    let tabActions: ConnectionTabActions?
     @Bindable var memory: SavedPaneMemory
     let inventory: SavedTerminalInventory
     let selectTerminal: (SavedTerminalDestination) -> Void
@@ -116,6 +130,12 @@ private struct SavedTerminalPaneView: View {
         .navigationTitle(terminal.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ConnectionTabsMenu(actions: tabActions) {
+                    suspendDictation()
+                    drafting = false
+                }
+            }
             if memory.snapshot != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Reconnect", systemImage: "link", action: reconnect)
@@ -188,7 +208,7 @@ private struct SavedTerminalPaneView: View {
         }
         .sheet(isPresented: $showingSessions) { sessionsPicker }
         .sheet(isPresented: $showingThreads) {
-            SavedThreadsView(host: host, access: access)
+            SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions)
         }
         .confirmationDialog("Send to this terminal?", isPresented: $confirming, titleVisibility: .visible) {
             Button(confirmationTitle, action: confirmSend)

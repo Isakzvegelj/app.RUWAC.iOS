@@ -3,7 +3,7 @@ final class SavedHostAccess {
     private var transport: SavedSSHTransport?
 
     func current(for host: SavedHost) -> SavedSSHTransport? {
-        guard let transport, transport.host == host else { return nil }
+        guard let transport, HostTabIdentity(transport.host) == HostTabIdentity(host) else { return nil }
         return transport
     }
 

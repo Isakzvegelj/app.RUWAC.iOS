@@ -24,6 +24,9 @@ struct HostsView: View {
     @State private var paneTranscripts = PaneTranscripts()
     let catalog: HostCatalog
     @State private var selection: Selection?
+    @State private var sidebarSelection: Selection?
+    @State private var openHosts = OpenHostTabs()
+    @State private var workspaces: [HostTabIdentity: SavedHostWorkspace] = [:]
     @State private var sheet: Sheet?
     @State private var choosingFile = false
     @State private var readingFile = false
@@ -33,7 +36,7 @@ struct HostsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
+            List(selection: Binding(get: { sidebarSelection }, set: navigateFromSidebar)) {
                 Section("Saved hosts") {
                     if let issue = catalog.loadIssue {
                         Text(issue)
@@ -73,29 +76,41 @@ struct HostsView: View {
                 }
             }
         } detail: {
-            let savedHost = selectedSavedHost
-            NavigationStack {
-                switch selection {
-                case .demo(let host):
-                    DemoHostView(host: host)
-                case .saved:
-                    if let savedHost {
-                        SavedHostConnectionView(
-                            host: savedHost,
-                            catalog: catalog,
-                            editHost: { sheet = .edit(savedHost) },
-                            removeHost: { removal = savedHost }
-                        )
-                    } else {
-                        ContentUnavailableView("Host Unavailable", systemImage: "server.rack")
+            Group {
+                if let host = selectedSavedHost, let workspace = workspaces[HostTabIdentity(host)] {
+                    NavigationStack(path: path(for: host.id, workspace: workspace)) {
+                        SavedHostConnectionView(host: host, catalog: catalog, workspace: workspace,
+                                                tabActions: tabActions(for: host),
+                                                editHost: { sheet = .edit(host) },
+                                                removeHost: { removal = host })
                     }
-                case nil:
+                    .id(HostTabIdentity(host))
+                } else if case .demo(let host) = selection {
+                    NavigationStack { DemoHostView(host: host) }.id(host)
+                } else {
                     ContentUnavailableView("Choose a Host", systemImage: "server.rack")
                 }
             }
-            // A corrected bookmark invalidates the session path and any pending reads against it.
-            .id(savedHost)
-            .id(selection)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let host = selectedSavedHost, catalog.hosts.count > 1 || openHosts.ids.count > 1 {
+                    connectionBar(host)
+                }
+            }
+        }
+        .onChange(of: selection, initial: true) { _, selected in
+            if case .saved(let id) = selected {
+                openHosts.open(id)
+                reconcileWorkspaces()
+            }
+        }
+        .onChange(of: catalog.hosts.map(HostTabIdentity.init)) { _, hosts in
+            let ids = hosts.map(\.id)
+            if case .saved(let id) = selection {
+                selection = openHosts.retain(ids, selecting: id).map { .saved($0) }
+            } else {
+                openHosts.retain(ids)
+            }
+            reconcileWorkspaces()
         }
         .environment(paneTranscripts)
         .navigationSplitViewStyle(.balanced)
@@ -142,6 +157,82 @@ struct HostsView: View {
         }
     }
 
+    private func connectionBar(_ active: SavedHost) -> some View {
+        let titles = OpenHostTabs.titles(for: catalog.hosts)
+        return HStack {
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(openHosts.ids, id: \.self) { id in
+                        if let host = catalog.hosts.first(where: { $0.id == id }) {
+                            Button {
+                                selectHost(id)
+                            } label: {
+                                Text(titles[host.id] ?? host.name)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 145)
+                            }
+                            .accessibilityLabel(titles[host.id] ?? host.name)
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("host-tab-" + id)
+                            .accessibilityAddTraits(id == active.id ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 4)
+        .background(.bar)
+    }
+
+    private func path(for id: String, workspace: SavedHostWorkspace) -> Binding<NavigationPath> {
+        Binding(get: { workspace.path }, set: {
+            if selection == .saved(id) { workspace.path = $0 }
+        })
+    }
+
+    private func reconcileWorkspaces() {
+        let identities = Set(catalog.hosts.filter { openHosts.ids.contains($0.id) }.map(HostTabIdentity.init))
+        for (identity, workspace) in workspaces where !identities.contains(identity) {
+            workspace.access.disconnect()
+            workspaces.removeValue(forKey: identity)
+        }
+        for identity in identities where workspaces[identity] == nil {
+            workspaces[identity] = SavedHostWorkspace()
+        }
+    }
+
+    private func navigateFromSidebar(_ destination: Selection?) {
+        let previous = sidebarSelection
+        sidebarSelection = destination
+        if destination == nil, case .saved(let id) = previous,
+           !catalog.hosts.contains(where: { $0.id == id }) {
+            return
+        }
+        selection = destination
+    }
+
+    private func selectHost(_ id: String) {
+        openHosts.open(id)
+        reconcileWorkspaces()
+        selection = .saved(id)
+    }
+
+    private func tabActions(for active: SavedHost) -> ConnectionTabActions? {
+        guard catalog.hosts.count > 1 || openHosts.ids.count > 1 else { return nil }
+        let titles = OpenHostTabs.titles(for: catalog.hosts)
+        return ConnectionTabActions(
+            choices: catalog.hosts.map { .init(id: $0.id, title: titles[$0.id] ?? $0.name) },
+            select: selectHost,
+            close: {
+                let next = openHosts.close(active.id)
+                reconcileWorkspaces()
+                selection = next.map { .saved($0) }
+                if next == nil { sidebarSelection = nil }
+            }
+        )
+    }
+
     private var selectedSavedHost: SavedHost? {
         guard case .saved(let id) = selection else { return nil }
         return catalog.hosts.first { $0.id == id }
@@ -150,7 +241,10 @@ struct HostsView: View {
     private func remove(_ host: SavedHost) {
         do {
             try catalog.remove(host)
-            if selection == .saved(host.id) { selection = nil }
+            let neighbor = openHosts.close(host.id)
+            reconcileWorkspaces()
+            if sidebarSelection == .saved(host.id) { sidebarSelection = neighbor.map { .saved($0) } }
+            if selection == .saved(host.id) { selection = neighbor.map { .saved($0) } }
         } catch {
             removalError = error.localizedDescription
         }

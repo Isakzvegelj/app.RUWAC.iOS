@@ -19,6 +19,7 @@ struct SavedHostRead<Value, Content: View>: View {
     let loadValue: (RuwacClient) async throws -> Value
     @ViewBuilder let content: (Value, @escaping () -> Void) -> Content
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.connectionTabActive) private var tabActive
     @State private var phase = Phase.ready
     @State private var request: Request?
     @State private var loadTask: Task<Void, Never>?
@@ -54,9 +55,15 @@ struct SavedHostRead<Value, Content: View>: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            guard !didStart else { return }
+            guard !didStart, tabActive else { return }
             didStart = true
             discover()
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                askingForPassword = false
+                cancel()
+            }
         }
         .onDisappear(perform: cancel)
         .onChange(of: scenePhase) { _, activePhase in

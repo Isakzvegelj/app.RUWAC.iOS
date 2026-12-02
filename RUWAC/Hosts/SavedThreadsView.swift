@@ -2,7 +2,9 @@ import SwiftUI
 
 struct SavedThreadsView: View {
     let host: SavedHost
-    let access: SavedHostAccess
+    let workspace: SavedHostWorkspace
+    let tabActions: ConnectionTabActions?
+    private var access: SavedHostAccess { workspace.access }
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var queryFocused: Bool
@@ -82,8 +84,8 @@ struct SavedThreadsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { closeButton }
             .navigationDestination(item: $destination) { target in
-                SavedPaneOutputView(host: host, access: access, session: target.session, terminal: target.selection,
-                                    showsThreads: false, initialRoute: target.host)
+                SavedPaneOutputView(host: host, workspace: workspace, session: target.session, terminal: target.selection,
+                                    showsThreads: false, initialRoute: target.host, tabActions: tabActions)
                     .toolbar { closeButton }
             }
         }

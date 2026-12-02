@@ -221,6 +221,35 @@ struct HostCatalogTests {
         Data(#"{"schema":"ruwac.hosts.v1","hosts":[\#(rows)]}"#.utf8)
     }
 
+    @Test @MainActor func editingAndRemovingOneOpenBookmarkKeepsTheNeighbor() throws {
+        let file = temporaryCatalogFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let catalog = HostCatalog(file: file)
+        let pin = "SHA256:" + String(repeating: "A", count: 43)
+        let first = SavedHost(name: "First", hostname: "one", username: "user", fingerprint: pin)
+        let second = SavedHost(name: "Second", hostname: "two", username: "user", fingerprint: pin)
+        var tabs = OpenHostTabs()
+        for host in [first, second] {
+            try catalog.add(host)
+            tabs.open(host.id)
+        }
+        var rename = second
+        rename.name = "Renamed"
+        try catalog.update(rename, replacing: second)
+        let renamed = try #require(catalog.hosts.last)
+        #expect(HostTabIdentity(renamed) == HostTabIdentity(second))
+        var change = renamed
+        change.hostname = "replacement"
+        try catalog.update(change, replacing: renamed)
+        let changed = try #require(catalog.hosts.last)
+        #expect(changed.fingerprint.isEmpty && HostTabIdentity(changed) != HostTabIdentity(renamed))
+        #expect(throws: HostCatalogError.self) { try catalog.remove(renamed) }
+        try catalog.remove(changed)
+        #expect(tabs.close(changed.id) == first.id)
+        #expect(tabs.ids == [first.id])
+        #expect(HostCatalog(file: file).hosts == [first])
+    }
+
     private func temporaryCatalogFile() -> URL {
         URL.temporaryDirectory.appending(path: "\(UUID().uuidString)/Hosts.json")
     }

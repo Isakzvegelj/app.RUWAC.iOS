@@ -21,10 +21,13 @@ struct SavedHostConnectionView: View {
 
     let host: SavedHost
     let catalog: HostCatalog
+    let workspace: SavedHostWorkspace
+    let tabActions: ConnectionTabActions?
+    @Environment(\.connectionTabActive) private var tabActive
     let editHost: () -> Void
     let removeHost: () -> Void
     @Environment(\.scenePhase) private var scenePhase
-    @State private var access = SavedHostAccess()
+    private var access: SavedHostAccess { workspace.access }
     @State private var request: Request?
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
@@ -78,21 +81,31 @@ struct SavedHostConnectionView: View {
             }
             Section("Manage saved host") {
                 Button("Edit Host", systemImage: "pencil", action: editHost)
-                    .accessibilityIdentifier("edit-saved-host")
+                    .accessibilityIdentifier(tabActive ? "edit-saved-host" : "")
                 Button(role: .destructive, action: removeHost) {
                     Label("Remove Host", systemImage: "trash")
                 }
-                .accessibilityIdentifier("remove-saved-host")
+                .accessibilityIdentifier(tabActive ? "remove-saved-host" : "")
             }
         }
+        .accessibilityHidden(!tabActive)
         .navigationTitle(host.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { ConnectionTabsMenu(actions: tabActions) }
+        }
         .navigationDestination(for: RuwacSession.self) { session in
-            SavedSessionInventoryView(host: host, access: access, session: session)
+            SavedSessionInventoryView(host: host, workspace: workspace, session: session, tabActions: tabActions)
         }
         .task(id: request?.id) {
             guard let request else { return }
             await run(request)
+        }
+        .onChange(of: tabActive) { _, active in
+            if !active {
+                request = nil
+                sheet = nil
+            }
         }
         .onDisappear { request = nil }
         .onChange(of: scenePhase) { _, phase in
@@ -102,7 +115,7 @@ struct SavedHostConnectionView: View {
                 access.disconnect()
             }
         }
-        .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host, access: access) }
+        .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions) }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .password:
