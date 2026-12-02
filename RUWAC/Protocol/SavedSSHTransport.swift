@@ -162,7 +162,7 @@ final class SavedSSHTransport: RuwacTransport {
         }
         let output = try await connection.run(input: Data("\(publicKey) RUWAC\n".utf8),
                                               command: "exec python3 -c " + shellQuote(source), timeout: .seconds(30))
-        guard output == Data("added\n".utf8) || output == Data("present\n".utf8) else {
+        guard output == Data("added".utf8) || output == Data("present".utf8) else {
             throw PhoneKeyEnrollmentError.unconfirmedInstall
         }
         var enrolledHost = host
@@ -171,7 +171,7 @@ final class SavedSSHTransport: RuwacTransport {
         defer { verification.disconnect() }
         do {
             let proof = try await verification.connection.run(input: Data(), command: "printf 'RUWAC_KEY_VERIFIED\\n'")
-            guard proof == Data("RUWAC_KEY_VERIFIED\n".utf8) else { throw PhoneKeyEnrollmentError.unconfirmedLogin }
+            guard proof == Data("RUWAC_KEY_VERIFIED".utf8) else { throw PhoneKeyEnrollmentError.unconfirmedLogin }
         } catch {
             throw PhoneKeyEnrollmentError.unconfirmedLogin
         }
