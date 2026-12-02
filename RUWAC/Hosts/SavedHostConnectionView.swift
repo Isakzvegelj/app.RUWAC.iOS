@@ -57,6 +57,9 @@ struct SavedHostConnectionView: View {
                     if sessions.isEmpty {
                         Text("No Sessions").foregroundStyle(.secondary)
                     } else {
+                        NavigationLink(value: AgentDashboardDestination.dashboard) {
+                            Label("Agents and Panes", systemImage: "rectangle.grid.2x2")
+                        }
                         ForEach(sessions) { session in
                             NavigationLink(value: session) {
                                 Label { Text(verbatim: session.name) } icon: { Image(systemName: "terminal") }
@@ -93,6 +96,9 @@ struct SavedHostConnectionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ConnectionTabsMenu(actions: tabActions) }
+        }
+        .navigationDestination(for: AgentDashboardDestination.self) { _ in
+            AgentDashboard(host: host, workspace: workspace, tabActions: tabActions)
         }
         .navigationDestination(for: RuwacSession.self) { session in
             SavedSessionInventoryView(host: host, workspace: workspace, session: session, tabActions: tabActions)

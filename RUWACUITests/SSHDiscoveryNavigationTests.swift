@@ -2,6 +2,56 @@ import XCTest
 
 final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
+    func testAgentDashboardOpensTheSelectedLivePane() throws {
+        let app = try openDashboardPane(username: "dashboard-live")
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+        XCTAssertTrue(output.label.hasPrefix("SSH running pane output"))
+    }
+
+    @MainActor
+    func testDashboardRequiresRefreshWhenTheSelectedAgentChanges() throws {
+        let app = try openDashboardPane(username: "dashboard-replaced")
+        XCTAssertTrue(app.staticTexts["This dashboard row changed. Return to Agents and Panes and refresh before opening it."].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Send to terminal"].exists)
+        XCTAssertFalse(app.staticTexts["snapshot-output"].exists)
+    }
+
+    @MainActor
+    func testDashboardReconnectRetainsTheDraftWhenTheAgentChanged() throws {
+        let fixture = try Fixture.read()
+        let app = try openDashboardPane(username: "dashboard-reconnect")
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 12))
+        draft.tap()
+        draft.typeText("review first")
+        app.buttons["Reconnect"].tap()
+        try signIn(app, password: fixture.password)
+        let changed = app.staticTexts["This dashboard row changed. Return to Agents and Panes and refresh before opening it."]
+        XCTAssertTrue(changed.waitForExistence(timeout: 12))
+        XCTAssertEqual(draft.value as? String, "review first")
+        XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
+    }
+
+    @MainActor
+    private func openDashboardPane(username: String) throws -> XCUIApplication {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: username)
+        app.buttons["Discover Sessions"].tap()
+        try signIn(app, password: fixture.password)
+        let dashboard = app.buttons["Agents and Panes"]
+        XCTAssertTrue(dashboard.waitForExistence(timeout: 12))
+        dashboard.tap()
+        try signIn(app, password: fixture.password)
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        XCTAssertTrue(pane.label.contains("Codex"))
+        pane.tap()
+        try signIn(app, password: fixture.password)
+        return app
+    }
+
+    @MainActor
     func testFirstUseVerifiesThenShowsReadOnlyPaneOutput() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: "", username: "refresh-ui")

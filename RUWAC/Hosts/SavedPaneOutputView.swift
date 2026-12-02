@@ -4,6 +4,7 @@ import SwiftUI
 @Observable
 final class SavedPaneMemory {
     var observedHost: SavedHost?
+    var dashboardSelection: DashboardJob?
     var snapshot: PaneSnapshot?
     var identity: TerminalJob?
     var draft = ""
@@ -19,10 +20,11 @@ final class SavedTerminalWorkspace {
     private(set) var memories: [SavedTerminalDestination.ID: SavedPaneMemory]
     let inventory = SavedTerminalInventory()
 
-    init(_ initial: SavedTerminalDestination, route: SavedHost?) {
+    init(_ initial: SavedTerminalDestination, route: SavedHost?, dashboardSelection: DashboardJob? = nil) {
         active = initial
         let memory = SavedPaneMemory()
         memory.observedHost = route
+        memory.dashboardSelection = dashboardSelection
         memories = [initial.id: memory]
     }
 
@@ -45,12 +47,14 @@ struct SavedPaneOutputView: View {
     private let terminal: SavedTerminalWorkspace
 
     init(host: SavedHost, workspace: SavedHostWorkspace, session: RuwacSession, terminal: TerminalSelection,
-         showsThreads: Bool = true, initialRoute: SavedHost? = nil, tabActions: ConnectionTabActions? = nil) {
+         showsThreads: Bool = true, initialRoute: SavedHost? = nil, tabActions: ConnectionTabActions? = nil,
+         dashboardSelection: DashboardJob? = nil) {
         self.host = host
         self.workspace = workspace
         self.showsThreads = showsThreads
         self.tabActions = tabActions
-        self.terminal = workspace.terminal(.init(session: session, terminal: terminal), route: initialRoute)
+        self.terminal = workspace.terminal(.init(session: session, terminal: terminal), route: initialRoute,
+                                           dashboardSelection: dashboardSelection)
     }
 
     var body: some View {
@@ -475,6 +479,7 @@ private struct SavedTerminalPaneView: View {
                 do {
                     let current = try await client.terminalJob(session: session, pane: terminal.pane)
                     try Task.checkCancellation()
+                    try memory.dashboardSelection?.verifySelection(current)
                     if let identity = memory.identity, !current.sameProcess(as: identity) { throw TerminalInputError.processReplaced }
                     if current.acceptsInput {
                         if let restored = paneTranscripts.restoredTranscript(host: route, previous: transcriptTarget,

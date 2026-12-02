@@ -17,6 +17,68 @@ struct RuwacProtocolTests {
         }
     }
 
+    @Test func dashboardPagesAcrossSessionsAndRejectsChangedMembership() async throws {
+        for changed in [false, true] {
+            let client = RuwacClient(transport: ReplyStub { query in
+                #expect(query["method"] as? String == "job.list")
+                let params = try #require(query["params"] as? [String: Int])
+                let offset = try #require(params["offset"])
+                #expect(params == ["offset": offset, "limit": 32])
+                let suffix = String(repeating: offset == 0 ? "1" : "2", count: 32)
+                let membership = offset == 1 && changed ? "changed" : "original"
+                let next = offset == 0 ? "1" : "null"
+                return #"""
+                {"version":0,"id":"REQUEST","result":{"jobs":[{"pane":"pane_\#(suffix)",
+                 "window":"window_\#(suffix)","session":"session_\#(suffix)","window_name":"Build",
+                 "session_name":"Station \#(offset)","pane_ended":false,"foreground":{"pid":42,"command":"codex"}}],
+                 "total":2,"offset":\#(offset),"next_offset":\#(next),"membership":"\#(membership)"}}
+                """#
+            })
+            if changed {
+                await #expect(throws: DashboardError.inventoryChanged) { try await client.dashboardJobs() }
+            } else {
+                let jobs = try await client.dashboardJobs()
+                #expect(jobs.count == 2)
+                #expect(jobs.map(\.provider) == ["Codex", "Codex"])
+                #expect(jobs.filter { $0.matches("station 1") }.map(\.sessionName) == ["Station 1"])
+                #expect(Set(jobs.map(\.session)).count == 2)
+            }
+        }
+    }
+
+    @Test func dashboardDiscardsStaleRowsAndRestartsAtZero() async throws {
+        let pages = ChangingDashboard()
+        let rows = try await RuwacClient(transport: pages).dashboardJobs()
+        #expect(await pages.offsets == [0, 1, 0])
+        #expect(rows.map(\.sessionName) == ["Replacement"])
+    }
+
+    @Test func dashboardSelectionUsesTheListedRootAndForegroundIdentity() throws {
+        let row = DashboardJob(pane: "p", window: "w", session: "s", sessionName: "Station", windowName: "Build",
+                               pid: 40, started: 1, ended: false, command: nil, foreground: .init(pid: 41, command: "agent-é"))
+        func job(pane: String = "p", pid: Int = 40, started: UInt64 = 1, foreground: Int = 41,
+                 command: String = "agent-é") -> TerminalJob {
+            TerminalJob(session: "s", window: "w", pane: pane, pid: pid, started: started, phase: "running",
+                        ended: false, foreground: .init(pid: foreground, command: command))
+        }
+        try row.verifySelection(job())
+        for replacement in [job(pane: "other"), job(pid: 42), job(started: 2), job(foreground: 42),
+                            job(command: "agent-e\u{301}")] {
+            #expect(throws: DashboardError.selectionChanged) { try row.verifySelection(replacement) }
+        }
+        let legacy = DashboardJob(pane: "p", window: "w", session: "s", sessionName: "Station", windowName: "Build",
+                                  pid: nil, started: nil, ended: false, command: "codex", foreground: nil)
+        try legacy.verifySelection(job(command: "codex"))
+        #expect(throws: DashboardError.selectionChanged) { try legacy.verifySelection(job(command: "sh")) }
+    }
+
+    @Test func dashboardExplainsWhenInventoryExceedsCapacity() async {
+        let client = RuwacClient(transport: ReplyStub { _ in
+            #"{"version":0,"id":"REQUEST","result":{"jobs":[],"total":129,"offset":0,"membership":"large"}}"#
+        })
+        await #expect(throws: DashboardError.capacityExceeded) { try await client.dashboardJobs() }
+    }
+
     @Test func bundledFixturePreservesWindowOrderingAndEndedHistory() async throws {
         let client = RuwacClient(transport: FixtureTransport(delay: .zero))
         let sessions = try await client.sessions()
@@ -105,6 +167,26 @@ struct RuwacProtocolTests {
                 try await client.snapshot(of: pane, format: .ansi)
             }
         }
+    }
+}
+
+private actor ChangingDashboard: RuwacTransport {
+    private(set) var offsets: [Int] = []
+
+    func exchange(_ request: Data) throws -> Data {
+        let query = try JSONDecoder().decode(RuwacRequest.self, from: ProtocolFrame.decode(request))
+        let offset = try #require(query.params.offset)
+        offsets.append(offset)
+        let first = offsets.count == 1
+        let suffix = String(repeating: first ? "1" : "2", count: 32)
+        let page = #"""
+        {"version":0,"id":"\#(query.id)","result":{"jobs":[{"pane":"pane_\#(suffix)",
+        "window":"window_\#(suffix)","session":"session_\#(suffix)","window_name":"Build",
+        "session_name":"\#(first ? "Removed" : "Replacement")","pane_ended":false}],
+        "total":\#(first ? 2 : 1),"offset":\#(offset),"next_offset":\#(first ? "1" : "null"),
+        "membership":"\#(first ? "before" : "after")"}}
+        """#
+        return try ProtocolFrame.encode(Data(page.utf8))
     }
 }
 

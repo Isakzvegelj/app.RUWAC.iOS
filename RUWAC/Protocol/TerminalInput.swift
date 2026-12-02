@@ -1,7 +1,7 @@
 import Foundation
 
 struct TerminalJob: Decodable, Equatable, Sendable {
-    struct Foreground: Decodable, Equatable, Sendable {
+    struct Foreground: Decodable, Hashable, Sendable {
         let pid: Int
         let command: String
         var cwd: String?
@@ -9,6 +9,12 @@ struct TerminalJob: Decodable, Equatable, Sendable {
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.pid == rhs.pid && lhs.command.utf8.elementsEqual(rhs.command.utf8)
                 && lhs.cwd.map { Data($0.utf8) } == rhs.cwd.map { Data($0.utf8) }
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(pid)
+            hasher.combine(Data(command.utf8))
+            hasher.combine(cwd.map { Data($0.utf8) })
         }
     }
 

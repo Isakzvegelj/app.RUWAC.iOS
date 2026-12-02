@@ -47,6 +47,7 @@ struct FixtureTransport: RuwacTransport {
                 snapshot["format"] = "ansi"
             }
             return snapshot
+        case .jobs: return nil
         }
     }
 }

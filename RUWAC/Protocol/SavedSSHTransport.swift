@@ -203,6 +203,9 @@ final class SavedSSHTransport: RuwacTransport {
             guard let session = request.params.session,
                   session.wholeMatch(of: /session_[0-9a-fA-F]{32}/) != nil else { return false }
             return request.params == .init(session: session)
+        case .jobs:
+            guard let offset = request.params.offset, (0..<DashboardPage.capacity).contains(offset) else { return false }
+            return request.params == .init(offset: offset, limit: DashboardPage.size)
         case .capture:
             guard let pane = request.params.pane, pane.wholeMatch(of: /pane_[0-9a-fA-F]{32}/) != nil else {
                 return false

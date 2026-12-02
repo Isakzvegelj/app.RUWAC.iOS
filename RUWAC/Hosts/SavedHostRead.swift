@@ -16,7 +16,7 @@ struct SavedHostRead<Value, Content: View>: View {
     let loadTitle: LocalizedStringKey
     let loadingTitle: LocalizedStringKey
     let failureTitle: LocalizedStringKey
-    let loadValue: (RuwacClient) async throws -> Value
+    let loadValue: (SavedSSHTransport) async throws -> Value
     @ViewBuilder let content: (Value, @escaping () -> Void) -> Content
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.connectionTabActive) private var tabActive
@@ -112,8 +112,7 @@ struct SavedHostRead<Value, Content: View>: View {
             }
         }
         do {
-            let client = RuwacClient(transport: pending.transport)
-            let value = try await loadValue(client)
+            let value = try await loadValue(pending.transport)
             try Task.checkCancellation()
             guard request?.id == pending.id else { return }
             access.remember(pending.transport)

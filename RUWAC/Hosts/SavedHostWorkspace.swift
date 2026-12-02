@@ -10,12 +10,15 @@ final class SavedHostWorkspace {
     private struct TerminalKey: Hashable {
         let destination: SavedTerminalDestination.ID
         let socket: Data?
+        let dashboardSelection: DashboardJob?
     }
 
-    func terminal(_ destination: SavedTerminalDestination, route: SavedHost?) -> SavedTerminalWorkspace {
-        let key = TerminalKey(destination: destination.id, socket: route.map { Data($0.socket.utf8) })
+    func terminal(_ destination: SavedTerminalDestination, route: SavedHost?,
+                  dashboardSelection: DashboardJob?) -> SavedTerminalWorkspace {
+        let key = TerminalKey(destination: destination.id, socket: route.map { Data($0.socket.utf8) },
+                              dashboardSelection: dashboardSelection)
         if let existing = terminals[key] { return existing }
-        let created = SavedTerminalWorkspace(destination, route: route)
+        let created = SavedTerminalWorkspace(destination, route: route, dashboardSelection: dashboardSelection)
         terminals[key] = created
         return created
     }

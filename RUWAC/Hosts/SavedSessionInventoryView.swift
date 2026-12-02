@@ -10,7 +10,7 @@ struct SavedSessionInventoryView: View {
         SavedHostRead(
             host: host, access: workspace.access, title: session.name, loadTitle: "Load Windows and Panes",
             loadingTitle: "Loading Windows and Panes…", failureTitle: "Couldn’t Load Inventory",
-            loadValue: { try await $0.inventory(in: session) }
+            loadValue: { try await RuwacClient(transport: $0).inventory(in: session) }
         ) { windows, refresh in
             inventory(windows)
                 .toolbar {

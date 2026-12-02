@@ -90,6 +90,10 @@ def picker_reply(method, params):
     return None
 
 
+DASHBOARD_USERS = {"dashboard-live", "dashboard-replaced", "dashboard-reconnect"}
+INTERACTIVE.update(DASHBOARD_USERS)
+
+
 class Fixture(paramiko.ServerInterface):
     def __init__(self, password, authorized_key, audit, thread_fixtures):
         self.password = password
@@ -249,6 +253,12 @@ def discovery_reply(query, username, audit, terminal, threads=None):
         assert type(query["version"]) is int and query["version"] == 0
         uuid.UUID(query["id"])
         audit("request", method=method, pane=params.get("pane"), username=username)
+        if username in DASHBOARD_USERS:
+            assert method == "job.query"
+            job = terminal.request(method, params, username, operation)
+            unchanged = username == "dashboard-live" or (username == "dashboard-reconnect" and terminal.jobs[username] % 2 == 1)
+            job["foreground"]["command"] = "codex" if unchanged else "claude"
+            return {"version": 0, "id": query["id"], "result": job}, 0
         if username not in INTERACTIVE:
             assert method == "job.query"
             return {"version": 0, "id": query["id"],
@@ -262,6 +272,16 @@ def discovery_reply(query, username, audit, terminal, threads=None):
     assert set(query) == {"id", "version", "method", "params"}
     assert type(query["version"]) is int and query["version"] == 0
     uuid.UUID(query["id"])
+    if method == "job.list":
+        assert params == {"offset": 0, "limit": 32}
+        audit("request", method=method, username=username)
+        rows = [{"pane": pane, "window": BUILD_WINDOW, "window_name": "SSH build window",
+                 "session": SESSION_ID, "session_name": "SSH fixture session", "pane_ended": ended,
+                 "pid": 401, "started_ms": 1234,
+                 "foreground": {"command": "codex", "pid": 901} if not ended else None}
+                for pane, ended in [(RUNNING_PANE, False), (ENDED_PANE, True)]]
+        return {"version": 0, "id": query["id"], "result": {"jobs": rows, "offset": 0, "total": 2,
+                "next_offset": None, "membership": "stable"}}, 0
     if method == "session.list":
         assert params == {}
         session = None

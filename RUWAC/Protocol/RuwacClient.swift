@@ -76,6 +76,42 @@ struct RuwacClient: Sendable {
         }
     }
 
+    func dashboardJobs() async throws -> [DashboardJob] {
+        do {
+            return try await readDashboardInventory()
+        } catch DashboardError.inventoryChanged {
+            try Task.checkCancellation()
+            return try await readDashboardInventory()
+        }
+    }
+
+    private func readDashboardInventory() async throws -> [DashboardJob] {
+        var rows: [DashboardJob] = []
+        var membership: String?
+        var total: Int?
+        while rows.count < DashboardPage.capacity {
+            let page: DashboardPage = try await request(.jobs, .init(offset: rows.count, limit: DashboardPage.size))
+            guard page.total <= DashboardPage.capacity else { throw DashboardError.capacityExceeded }
+            guard page.offset == rows.count, page.total >= 0,
+                  page.jobs.count <= DashboardPage.size, !page.membership.isEmpty,
+                  page.jobs.allSatisfy(\.validRoute) else { throw WireError.invalidReply }
+            guard membership == nil || membership == page.membership, total == nil || total == page.total else {
+                throw DashboardError.inventoryChanged
+            }
+            membership = page.membership
+            total = page.total
+            rows.append(contentsOf: page.jobs)
+            guard rows.count <= page.total, Set(rows.map(\.pane)).count == rows.count else {
+                throw WireError.invalidReply
+            }
+            if page.nextOffset == nil, rows.count == page.total { return rows }
+            guard !page.jobs.isEmpty, page.nextOffset == rows.count, rows.count < page.total else {
+                throw WireError.invalidReply
+            }
+        }
+        throw WireError.invalidReply
+    }
+
     func snapshot(
         of pane: RuwacPane, format: CaptureFormat = .plain
     ) async throws -> PaneSnapshot {
@@ -181,6 +217,7 @@ struct RuwacRequest: Codable {
     static let snapshotLines = 200
 
     enum Method: String, Codable {
+        case jobs = "job.list"
         case sessions = "session.list"
         case windows = "window.list"
         case panes = "pane.list"
@@ -191,6 +228,8 @@ struct RuwacRequest: Codable {
     }
 
     struct Parameters: Codable, Equatable {
+        var offset: Int? = nil
+        var limit: Int? = nil
         var session: String? = nil
         var pane: String? = nil
         var lines: Int? = nil
