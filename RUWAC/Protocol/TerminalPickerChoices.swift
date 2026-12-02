@@ -18,8 +18,9 @@ struct TerminalPickerInput: Equatable, Sendable {
 
 enum TerminalPickerChoices {
     static func choices(_ text: String, provider: ThreadProvider) -> [TerminalPickerChoice] {
-    let numbered = /^[\s│┃|]*([❯›▶▸➜→>])?\s*([0-9]{1,2})[.)]\s+(\S.*)$/
+        let numbered = /^[\s│┃|]*([❯›▶▸➜→>])?\s*([0-9]{1,2})[.)]\s+(\S.*)$/
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let contentEnd = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return [] }
         if provider == .codex, let rows = denseRows(lines) { return rows }
         var groups: [[TerminalPickerChoice]] = []
         for (index, line) in lines.enumerated() {
@@ -32,7 +33,9 @@ enum TerminalPickerChoices {
                 groups.append([option])
             }
         }
-        return groups.last(where: isLive) ?? []
+        guard let latest = groups.last, let last = latest.last,
+              contentEnd - last.line <= 5, isLive(latest) else { return [] }
+        return latest
     }
 
     static func input(for choice: TerminalPickerChoice, in options: [TerminalPickerChoice],
@@ -46,8 +49,8 @@ enum TerminalPickerChoices {
     }
 
     private static func denseRows(_ lines: [String]) -> [TerminalPickerChoice]? {
-    let resumeTitle = /^[\s│┃|]*Resume a previous session[\s│┃|]*$/
-    let dense = /^(?:\s*([›⌄])\s+|\s{2,})(?:now|-|[0-9]+(?:s|m|h|d|w|mo|y) ago)\s{2,}(\S.*)$/
+        let resumeTitle = /^[\s│┃|]*Resume a previous session[\s│┃|]*$/
+        let dense = /^(?:\s*([›⌄])\s+|\s{2,})(?:now|-|[0-9]+(?:s|m|h|d|w|mo|y) ago)\s{2,}(\S.*)$/
         guard let header = lines.lastIndex(where: { $0.wholeMatch(of: resumeTitle) != nil }),
               let first = lines.indices.dropFirst(header + 1).first(where: {
                   clipped(lines[$0]).wholeMatch(of: dense) != nil

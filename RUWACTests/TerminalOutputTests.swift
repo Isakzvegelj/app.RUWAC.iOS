@@ -2,6 +2,29 @@ import Testing
 @testable import RUWAC
 
 struct TerminalOutputTests {
+    @Test func pickerRequiresRecentOptionsAndAnUnambiguousHighlight() {
+        let options = "❯ 1. First\n  2. Second"
+        #expect(TerminalPickerChoices.choices(options, provider: .claude).map(\.title) == ["First", "Second"])
+        let transcript = options + "\n" + String(repeating: "Conversation resumed\n", count: 6)
+        #expect(TerminalPickerChoices.choices(transcript, provider: .claude).isEmpty)
+        #expect(TerminalPickerChoices.choices(options + "\n❯ 3. Third", provider: .claude).isEmpty)
+        #expect(TerminalPickerChoices.choices(options + "\n  1. Later output", provider: .claude).isEmpty)
+    }
+
+    @Test func denseCodexPickerTakesPrecedenceOverAnEarlierNumberedPrompt() {
+        let text = """
+        ❯ 1. Earlier
+          2. Another
+        Resume a previous session
+        Search threads
+        › 5m ago  Add terminal picker
+          now  Fix the build
+        """
+        let choices = TerminalPickerChoices.choices(text, provider: .codex)
+        #expect(choices.map(\.title) == ["Add terminal picker", "Fix the build"])
+        #expect(choices.map(\.highlighted) == [true, false])
+    }
+
     @Test func readAloudUsesOnlyRecentVisibleSnapshotText() {
         let output = TerminalOutput(" A\u{1b}[8msecret\u{1b}[28mB\u{1b}]0;title\u{7}\n", format: .ansi)
         #expect(output.speechExcerpt == "AB")
