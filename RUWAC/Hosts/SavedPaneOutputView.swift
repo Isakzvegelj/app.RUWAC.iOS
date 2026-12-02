@@ -49,6 +49,7 @@ struct SavedPaneOutputView: View {
     let showsThreads: Bool
     let tabActions: ConnectionTabActions?
     private let terminal: SavedTerminalWorkspace
+    @State private var fullscreenDestination: SavedTerminalDestination.ID?
 
     init(host: SavedHost, workspace: SavedHostWorkspace, session: RuwacSession, terminal: TerminalSelection,
          showsThreads: Bool = true, initialRoute: SavedHost? = nil, tabActions: ConnectionTabActions? = nil,
@@ -66,7 +67,8 @@ struct SavedPaneOutputView: View {
         if let memory = terminal.memories[active.id] {
             SavedTerminalPaneView(host: host, workspace: workspace, session: active.session, terminal: active.terminal,
                                   showsThreads: showsThreads, tabActions: tabActions, memory: memory,
-                                  inventory: terminal.inventory, selectTerminal: terminal.select)
+                                  inventory: terminal.inventory, selectTerminal: terminal.select,
+                                  fullscreenDestination: $fullscreenDestination)
                 .id(active.id)
         }
     }
@@ -83,6 +85,7 @@ private struct SavedTerminalPaneView: View {
     @Bindable var memory: SavedPaneMemory
     let inventory: SavedTerminalInventory
     let selectTerminal: (SavedTerminalDestination) -> Void
+    @Binding var fullscreenDestination: SavedTerminalDestination.ID?
 
     @Environment(PaneTranscripts.self) private var paneTranscripts
     @Environment(\.connectionTabActive) private var tabActive
@@ -96,6 +99,8 @@ private struct SavedTerminalPaneView: View {
     @State private var passwordPrompt = false
     @State private var showingThreads = false
     @State private var showingSessions = false
+    @State private var selectedSessionTerminal: SavedTerminalDestination?
+    @State private var returningToFullscreen = false
     @State private var confirmingWindow = false
     @State private var windowRequest: WindowRequest?
     @State private var windowNote: String?
@@ -214,6 +219,8 @@ private struct SavedTerminalPaneView: View {
                 transport = nil
                 job = nil
                 checkedOutputAvailable = false
+                fullscreenDestination = nil
+                returningToFullscreen = false
             }
         }
         .onChange(of: tabActive) { _, active in
@@ -221,6 +228,10 @@ private struct SavedTerminalPaneView: View {
                 suspendDictation()
                 drafting = false
                 fullscreen = false
+                fullscreenDestination = nil
+                returningToFullscreen = false
+                selectedSessionTerminal = nil
+                showingSessions = false
                 showingThreads = false
                 job = nil
                 checkedOutputAvailable = false
@@ -242,7 +253,7 @@ private struct SavedTerminalPaneView: View {
         .sheet(isPresented: $passwordPrompt) {
             SSHPasswordSheet(host: host, connect: connect)
         }
-        .sheet(isPresented: $showingSessions) { sessionsPicker }
+        .sheet(isPresented: $showingSessions, onDismiss: finishSessions) { sessionsPicker }
         .sheet(isPresented: $showingThreads) {
             SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions)
         }
@@ -263,6 +274,12 @@ private struct SavedTerminalPaneView: View {
             drafting = false
             suspendDictation()
             if !enabled { fullscreenDraft = false }
+        }
+        .onChange(of: canRestoreFullscreen, initial: true) { _, ready in
+            if ready {
+                fullscreenDestination = nil
+                fullscreen = true
+            }
         }
     }
 
@@ -295,14 +312,19 @@ private struct SavedTerminalPaneView: View {
                 transport: SavedSSHTransport.PaneChannel(session: transport, socket: memory.observedHost?.socket ?? host.socket),
                                       current: .init(session: session, terminal: terminal),
                                       inventory: inventory) { destination in
+                selectedSessionTerminal = destination
                 showingSessions = false
-                selectTerminal(destination)
             }
         }
     }
     private var openSessionsAction: (() -> Void)? {
         guard canPickSession else { return nil }
-        return { showSessions() }
+        return { showSessions(returnToFullscreen: true) }
+    }
+
+    private var canRestoreFullscreen: Bool {
+        fullscreenDestination == SavedTerminalDestination(session: session, terminal: terminal).id &&
+        memory.snapshot != nil && tabActive && scenePhase == .active && !showingSessions
     }
 
 
@@ -492,7 +514,7 @@ private struct SavedTerminalPaneView: View {
                     }
                     .labelStyle(.iconOnly)
                     .disabled(!canPickSession || memory.observedHost?.socket.isEmpty != false)
-                    Button("Sessions", systemImage: "rectangle.stack", action: showSessions)
+                    Button("Sessions", systemImage: "rectangle.stack") { showSessions() }
                         .disabled(!canPickSession)
                         .accessibilityIdentifier("terminal-sessions")
                     if memory.snapshot?.ended == false {
@@ -583,11 +605,25 @@ private struct SavedTerminalPaneView: View {
         .background(.regularMaterial)
     }
 
-    private func showSessions() {
+    private func showSessions(returnToFullscreen: Bool = false) {
         guard canPickSession else { return }
         suspendDictation()
         drafting = false
+        returningToFullscreen = returnToFullscreen
+        selectedSessionTerminal = nil
         showingSessions = true
+    }
+
+    private func finishSessions() {
+        let selection = selectedSessionTerminal
+        let returnToFullscreen = returningToFullscreen
+        selectedSessionTerminal = nil
+        returningToFullscreen = false
+        guard tabActive, scenePhase == .active else { return }
+        if returnToFullscreen {
+            fullscreenDestination = (selection ?? SavedTerminalDestination(session: session, terminal: terminal)).id
+        }
+        if let selection { selectTerminal(selection) }
     }
 
     private func reconnect() {

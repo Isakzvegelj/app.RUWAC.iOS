@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i3 - 2026-12-02 - ios
+- Keep fullscreen open when choosing another terminal from Sessions. Cancel returns to the original pane, and each pane keeps its own draft.
+
 ## v0.2.17i2 - 2026-12-02 - ios
 - Review drafts, dictate, and use the existing reviewed send controls without leaving fullscreen. Scrolling back pauses automatic following for the selected pane.
 

@@ -728,6 +728,44 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
 extension SSHDiscoveryNavigationTests {
     @MainActor
+    func testFullscreenSessionsRestoresSelectedPaneAndItsDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-ui")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["a"].firstMatch)
+        let original = "pane_" + String(repeating: "2", count: 32)
+        try tapWhenReady(app.buttons[original])
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("unsent fullscreen navigation")
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+
+        let fullscreenOutput = app.staticTexts["fullscreen-snapshot-output"]
+        func openSessions() throws {
+            try tapWhenReady(app.buttons["fullscreen-terminal-options"])
+            try tapWhenReady(app.buttons["Sessions"])
+            XCTAssertTrue(app.navigationBars["RUWAC Sessions"].waitForExistence(timeout: 12))
+        }
+
+        try openSessions()
+        try tapWhenReady(app.buttons["Close"])
+        XCTAssertTrue(waitForLabel(fullscreenOutput, containing: "SSH running pane output"))
+
+        try openSessions()
+        let other = "pane_" + String(repeating: "8", count: 32)
+        try tapWhenReady(app.buttons["session-terminal-" + other])
+        XCTAssertTrue(waitForLabel(fullscreenOutput, containing: "d fixture output"))
+        XCTAssertFalse(draft.exists)
+
+        try openSessions()
+        try tapWhenReady(app.buttons["session-terminal-" + original])
+        XCTAssertTrue(waitForLabel(fullscreenOutput, containing: "SSH running pane output"))
+        try tapWhenReady(app.buttons["Review draft"])
+        XCTAssertEqual(draft.value as? String, "unsent fullscreen navigation")
+    }
+
+    @MainActor
     func testFullscreenDictationReviewsAndKeepsThePaneDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fullscreen-input",
