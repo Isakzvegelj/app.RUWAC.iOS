@@ -1,4 +1,6 @@
+import AVFoundation
 import PhotosUI
+import Speech
 import SwiftUI
 import UIKit
 
@@ -13,17 +15,46 @@ private struct SupportSummary {
     let build = SupportSummary.version("CFBundleVersion")
     let system = ProcessInfo.processInfo.operatingSystemVersionString
 
-    var diagnostics: String {
-        "RUWAC \(version) build \(build)\n\(system)\nDevice family: \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")"
+    func diagnostics(savedHosts: Int, openTabs: Int, retainedConnections: Int) -> String {
+        let family = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let microphone = switch AVAudioApplication.shared.recordPermission {
+        case .granted: "Allowed"
+        case .denied: "Denied"
+        case .undetermined: "Undetermined"
+        @unknown default: "Unknown"
+        }
+        let speech = switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: "Allowed"
+        case .denied: "Denied"
+        case .restricted: "Restricted"
+        case .notDetermined: "Undetermined"
+        @unknown default: "Unknown"
+        }
+        return """
+        RUWAC \(version) build \(build)
+        \(system)
+        Device family: \(family)
+        SSH: pinned host verification
+        Saved hosts: \(savedHosts)
+        Open host tabs: \(openTabs)
+        Retained SSH connections: \(retainedConnections)
+        Microphone permission: \(microphone)
+        Speech recognition permission: \(speech)
+        """
     }
 }
 
 struct SupportView: View {
+    let savedHosts: Int
+    let openTabs: Int
+    let retainedConnections: Int
     private let details = SupportSummary()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var copied = false
 
     var body: some View {
+        let diagnostics = details.diagnostics(savedHosts: savedHosts, openTabs: openTabs, retainedConnections: retainedConnections)
         NavigationStack {
             Form {
                 Section("About") {
@@ -35,17 +66,17 @@ struct SupportView: View {
                     }
                 }
                 Section("Diagnostics") {
-                    Text(verbatim: details.diagnostics)
+                    Text(verbatim: diagnostics)
                         .font(.footnote.monospaced())
                         .textSelection(.enabled)
                         .accessibilityIdentifier("support-diagnostics")
                     Button(copied ? "Diagnostics Copied" : "Copy Diagnostics", systemImage: "doc.on.doc") {
-                        UIPasteboard.general.setItems([["public.utf8-plain-text": details.diagnostics]],
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": diagnostics]],
                                                      options: [.localOnly: true])
                         copied = true
                     }
                     NavigationLink("Report a Problem") {
-                        FeedbackView(diagnostics: details.diagnostics)
+                        FeedbackView(diagnostics: diagnostics)
                     }
                 }
             }
@@ -55,6 +86,7 @@ struct SupportView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .onChange(of: scenePhase) { _, _ in copied = false }
     }
 }
 
@@ -62,10 +94,12 @@ private struct FeedbackView: View {
     let diagnostics: String
     @State private var message = ""
     @State private var photo: PhotosPickerItem?
-    @State private var screenshot: PanePNG?
+    @State private var preview: (item: PhotosPickerItem, screenshot: PanePNG)?
     @State private var includesDiagnostics = true
     @State private var issue: String?
     @State private var sharing: FeedbackExport?
+
+    private var screenshot: PanePNG? { preview?.item == photo ? preview?.screenshot : nil }
 
     private var report: String {
         let note = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -92,7 +126,12 @@ private struct FeedbackView: View {
                     Image(uiImage: image)
                         .resizable().scaledToFit().frame(maxHeight: 260)
                         .accessibilityLabel("Feedback screenshot preview")
-                    Button("Remove Screenshot", role: .destructive) { self.screenshot = nil }
+                    Button("Remove Screenshot", role: .destructive) {
+                        photo = nil
+                        preview = nil
+                    }
+                } else if photo != nil {
+                    ProgressView("Opening screenshot…")
                 }
             } header: {
                 Text("Review attachments")
@@ -101,7 +140,7 @@ private struct FeedbackView: View {
             }
             if let issue { Text(verbatim: issue).foregroundStyle(.secondary) }
             Button("Share Report", systemImage: "square.and.arrow.up", action: prepareReport)
-                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (photo != nil && screenshot == nil))
         }
         .navigationTitle("Report a Problem")
         .navigationBarTitleDisplayMode(.inline)
@@ -112,10 +151,14 @@ private struct FeedbackView: View {
                     throw PaneImageError.invalidImage
                 }
                 try Task.checkCancellation()
-                screenshot = image
+                guard photo == self.photo else { return }
+                preview = (photo, image)
                 issue = nil
             } catch {
-                if !Task.isCancelled { issue = "Couldn’t open this screenshot." }
+                guard !Task.isCancelled, photo == self.photo else { return }
+                self.photo = nil
+                preview = nil
+                issue = "Couldn’t open this screenshot."
             }
         }
         .sheet(item: $sharing, onDismiss: { sharing = nil }) { export in
@@ -124,6 +167,7 @@ private struct FeedbackView: View {
     }
 
     private func prepareReport() {
+        guard photo == nil || screenshot != nil else { return }
         do { sharing = try FeedbackExport(report: report, screenshot: screenshot) }
         catch { issue = "Couldn’t prepare this report for sharing." }
     }

@@ -133,7 +133,10 @@ struct HostsView: View {
             case .edit(let host):
                 HostEditorView(original: host) { try catalog.update($0, replacing: host) }
             case .support:
-                SupportView()
+                let connected = catalog.hosts.count { host in
+                    workspaces[HostTabIdentity(host)]?.access.current(for: host) != nil
+                }
+                SupportView(savedHosts: catalog.hosts.count, openTabs: openHosts.ids.count, retainedConnections: connected)
             case .review(let review):
                 HostImportReviewView(plan: review.plan) { approved in
                     try catalog.commit(review, approveCorrections: approved)

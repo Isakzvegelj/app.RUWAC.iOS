@@ -44,6 +44,8 @@ final class HostCatalogNavigationTests: XCTestCase {
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 12))
         XCTAssertTrue(diagnostics.label.contains("RUWAC"))
         XCTAssertTrue(diagnostics.label.contains("Device family"))
+        XCTAssertTrue(diagnostics.label.contains("SSH: pinned host verification"))
+        XCTAssertTrue(diagnostics.label.contains("Microphone permission"))
 
         let feedback = app.buttons["Report a Problem"]
         XCTAssertTrue(feedback.waitForExistence(timeout: 12))
