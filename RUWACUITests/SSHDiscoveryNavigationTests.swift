@@ -284,12 +284,10 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         attach.tap()
         try tapWhenReady(app.buttons["Load Fixture Image"])
         let enabled = NSPredicate(format: "exists == true AND enabled == true")
-        let review = app.buttons["Review Attachment"]
-        XCTAssertTrue(review.waitForExistence(timeout: 12))
-        review.tap()
+        try tapWhenReady(app.navigationBars["Attach Image"].buttons["Review Attachment"])
         let confirm = app.buttons["Attach PNG"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 12))
-        confirm.tap()
+        for _ in 0..<2 where !confirm.isHittable { app.swipeUp() }
+        try tapWhenReady(confirm)
 
         let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The host queued the PNG")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 12))

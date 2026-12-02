@@ -73,8 +73,7 @@ struct PaneImageComposer: View {
                         }
                     }
                     #endif
-                    if let image = selected {
-                        Button("Review Attachment") { prepare(image) }
+                    if selected != nil {
                         Button("Remove Image", role: .destructive) { selected = nil }
                     }
                 }
@@ -89,6 +88,12 @@ struct PaneImageComposer: View {
         .interactiveDismissDisabled(attaching)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(attaching) }
+            if let image = selected, approval == nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Review Attachment") { prepare(image) }
+                        .disabled(work != nil || importing != nil)
+                }
+            }
         }
         .fileImporter(isPresented: $browsingFiles, allowedContentTypes: [.image]) { result in
             switch result {
