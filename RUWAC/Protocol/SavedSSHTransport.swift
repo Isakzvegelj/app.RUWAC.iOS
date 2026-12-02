@@ -737,9 +737,20 @@ private final class SSHDiscoveryReply: ChannelDuplexHandler {
         case is ChannelSuccessEvent:
             guard let input else { return }
             self.input = nil
+            let channel = context.channel
+            guard !input.isEmpty else {
+                channel.close(mode: .output, promise: nil)
+                return
+            }
             let data = SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(bytes: input)))
-            context.writeAndFlush(wrapOutboundOut(data), promise: nil)
-            context.close(mode: .output, promise: nil)
+            let written = context.eventLoop.makePromise(of: Void.self)
+            context.writeAndFlush(wrapOutboundOut(data), promise: written)
+            written.futureResult.whenComplete { [channel] result in
+                switch result {
+                case .success: channel.close(mode: .output, promise: nil)
+                case .failure: channel.close(promise: nil)
+                }
+            }
         case is ChannelFailureEvent:
             complete(.failure(SavedSSHError.remoteFailure))
         case let status as SSHChannelRequestEvent.ExitStatus:
