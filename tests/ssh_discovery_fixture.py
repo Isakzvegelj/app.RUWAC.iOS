@@ -49,6 +49,8 @@ SHELL_PANE = "pane_" + "3" * 32
 MOVED_PANE = "pane_" + "4" * 32
 ORPHAN_PANE = "pane_" + "5" * 32
 REMOVED_PANE = "pane_" + "6" * 32
+PICKER_WINDOW = "window_" + "9" * 32
+PICKER_PANE = "pane_" + "9" * 32
 
 INTERACTIVE.add("output-events")
 
@@ -115,7 +117,7 @@ class Fixture(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_auth_password(self, username, password):
-        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope"} | INTERACTIVE | IMAGE_USERS
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch"} | INTERACTIVE | IMAGE_USERS
         if username == "live-paste":
             allowed = REVIEWED_PANE is not None
         if username == "live-pty":
@@ -165,6 +167,7 @@ INTERACTIVE.update({"changed-after-paste", "lost-enter"})
 class Terminal:
     def __init__(self):
         self.images = {}
+        self.picker_receipt = None
         self.lock = threading.Lock()
         self.event_capture = threading.Event()
         self.event_closed = threading.Event()
@@ -269,6 +272,27 @@ def discovery_reply(query, username, audit, terminal, threads=None):
                 result = terminal.request(method, params, username, None)
         return {"version": 0, "id": query["id"], "result": result}, 0
     operation = query.get("idempotency_key")
+    if username == "picker-launch" and method == "window.create":
+        assert query["version"] == 0 and uuid.UUID(operation)
+        assert params == {"session": SESSION_ID, "name": "Codex Resume", "argv": ["codex", "resume", "--all"]}
+        with terminal.lock:
+            assert terminal.picker_receipt in {None, operation}
+            terminal.picker_receipt = operation
+        audit("request", method=method, session=SESSION_ID, username=username)
+        result = {"pane": PICKER_PANE, "window": PICKER_WINDOW, "pid": 909}
+        return {"version": 0, "id": query["id"], "result": result}, 0
+    if username == "picker-launch" and params.get("pane") == PICKER_PANE:
+        assert terminal.picker_receipt
+        assert method in {"job.query", "pane.capture"}
+        audit("request", method=method, pane=PICKER_PANE, username=username)
+        if method == "job.query":
+            result = {"session": SESSION_ID, "window": PICKER_WINDOW, "pane": PICKER_PANE,
+                      "pid": 909, "started_ms": 1234, "phase": "running", "pane_ended": False,
+                      "foreground": {"pid": 909, "command": "codex"}}
+        else:
+            result = {"pane": PICKER_PANE, "text": "Reviewed provider picker", "ended": False,
+                      "buffer": "active", "format": params.get("format", "plain")}
+        return {"version": 0, "id": query["id"], "result": result}, 0
     if username == "picker-ui" and operation is None:
         result = picker_reply(method, params)
         if result is not None:
