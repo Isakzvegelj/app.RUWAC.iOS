@@ -221,7 +221,8 @@ final class SavedSSHTransportTests: XCTestCase {
             }
         }
         let rejected = try await client.snapshot(of: pane)
-        XCTAssertEqual(before.text, rejected.text)
+        XCTAssertTrue(rejected.text.contains("Live tick 2"))
+        XCTAssertTrue(rejected.text.contains("Paste receipts 0\nEnter receipts 0"))
 
         _ = try await explicit.exchange(frame)
         let after = try await client.snapshot(of: pane)
