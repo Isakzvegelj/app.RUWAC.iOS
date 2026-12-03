@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import NIOSSH
 import Security
@@ -31,6 +32,32 @@ final class PhoneSSHKeyTests: XCTestCase {
         XCTAssertEqual(SecItemCopyMatching(attributes as CFDictionary, &item), errSecSuccess)
         let values = try XCTUnwrap(item as? [String: Any])
         XCTAssertEqual(values[kSecAttrAccessible as String] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+    }
+
+    @MainActor
+    func testRenamingAnExistingKeyKeepsItsKeychainBytesAndRejectsInvalidComments() throws {
+        let account = "test-" + UUID().uuidString
+        let query = query(for: account)
+        let existing = Curve25519.Signing.PrivateKey()
+        var item = query
+        item[kSecValueData as String] = existing.rawRepresentation
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess)
+        defer { SecItemDelete(query as CFDictionary) }
+
+        let before = String(openSSHPublicKey: try PhoneSSHKey.load(account: account).publicKey)
+        XCTAssertEqual(try PhoneSSHKey.comment(account: account), "RUWAC")
+        XCTAssertThrowsError(try PhoneSSHKey.rename("Unsafe\nkey", account: account))
+        XCTAssertEqual(try PhoneSSHKey.comment(account: account), "RUWAC")
+        XCTAssertEqual(try PhoneSSHKey.rename(" Lab Phone ", account: account), "Lab Phone")
+        XCTAssertEqual(try PhoneSSHKey.comment(account: account), "Lab Phone")
+        XCTAssertEqual(String(openSSHPublicKey: try PhoneSSHKey.load(account: account).publicKey), before)
+
+        var read = query
+        read[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(read as CFDictionary, &value), errSecSuccess)
+        XCTAssertEqual(value as? Data, existing.rawRepresentation)
     }
 
     @MainActor

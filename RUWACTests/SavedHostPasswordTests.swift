@@ -27,8 +27,8 @@ final class SavedHostPasswordTests: XCTestCase {
         let credential = SSHCredential.password(fixture.password)
         let install = SavedSSHTransport(host: host, credential: credential)
         defer { install.disconnect() }
-        try await install.enrollPhoneKey(key)
-        try await install.enrollPhoneKey(key)
+        try await install.enrollPhoneKey(key, comment: "Lab Phone")
+        try await install.enrollPhoneKey(key, comment: "Renamed Lab Phone")
         host.auth = .phoneKey
         let separate = SavedSSHTransport(host: host, credential: .phoneKey(key))
         let sessions = try await RuwacClient(transport: separate).sessions()

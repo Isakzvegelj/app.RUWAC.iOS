@@ -597,12 +597,12 @@ def serve_channel(channel, fixture, audit):
                     assert not body
                     output = b"RUWAC_KEY_VERIFIED\n"
                 else:
-                    parsed = re.fullmatch(rb"ssh-ed25519 ([A-Za-z0-9+/]{68}) RUWAC\n", body)
+                    parsed = re.fullmatch(rb"ssh-ed25519 ([A-Za-z0-9+/]{68}) ([A-Za-z0-9][A-Za-z0-9 ._@+\-]{0,63})\n", body)
                     assert parsed and fixture.key_home is not None
                     spec = spec_from_file_location("phone_key_enrollment", PHONE_KEY_HELPER)
                     module = module_from_spec(spec)
                     spec.loader.exec_module(module)
-                    outcome = module.authorize(fixture.key_home, parsed.group(1))
+                    outcome = module.authorize(fixture.key_home, parsed.group(1), parsed.group(2))
                     audit("phone_key_enrollment", username=fixture.username, outcome=outcome)
                     output = (outcome + "\n").encode()
                 channel.sendall(output)

@@ -816,7 +816,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     private func openSavedHost(fixture: Fixture, fingerprint: String, username: String,
                                dictationTranscript: String? = nil, secondHost: Bool = false,
                                attachment: String? = nil, executable: String = "/fixture/ruwac",
-                               socket: String? = nil) throws -> XCUIApplication {
+                               socket: String? = nil, usePhoneKey: Bool = false) throws -> XCUIApplication {
         let catalog = UUID().uuidString
         let scope = catalog.replacingOccurrences(of: "-", with: "").lowercased()
         func account(_ username: String) -> String {
@@ -824,7 +824,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         }
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
-            "username": account(username), "auth": "PASSWORD", "fingerprint": fingerprint, "executable": executable,
+            "username": account(username), "auth": usePhoneKey ? "PHONE_KEY" : "PASSWORD", "fingerprint": fingerprint, "executable": executable,
             "socket": socket ?? fixture.catalogSocket ?? "/fixture/socket path",
         ]
         var hosts = [host]
@@ -848,6 +848,32 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 12), .completed)
         try tapWhenReady(app.buttons["saved-host-ssh-fixture"])
         return app
+    }
+
+    @MainActor
+    func testPhoneKeyNamePreservesThePublicKeyInTheManualSetupSheet() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint,
+                                    username: "fixture", usePhoneKey: true)
+        try tapWhenReady(app.buttons["Show Phone SSH Key"])
+        let field = app.textFields["Key name"]
+        let publicKey = app.staticTexts["phone-ssh-public-key"]
+        XCTAssertTrue(publicKey.waitForExistence(timeout: 8))
+        let originalName = try XCTUnwrap(field.value as? String)
+        let originalKey = publicKey.label.split(separator: " ", maxSplits: 2).prefix(2).joined(separator: " ")
+        let newName = "Fixture iOS " + UUID().uuidString.prefix(6)
+        func setName(_ name: String, replacing prior: String) throws {
+            try tapWhenReady(field)
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: prior.count) + name)
+            try tapWhenReady(app.buttons["Save Key Name"])
+        }
+        try setName(newName, replacing: originalName)
+        XCTAssertTrue(waitForLabel(publicKey, containing: originalKey + " " + newName))
+        XCTAssertTrue(app.buttons["Copy Public Key"].isEnabled)
+        try tapWhenReady(app.navigationBars["Phone SSH Key"].buttons["Done"])
+        try tapWhenReady(app.buttons["Show Phone SSH Key"])
+        XCTAssertTrue(waitForLabel(publicKey, containing: originalKey + " " + newName))
+        try setName(originalName, replacing: newName)
     }
 
     @MainActor

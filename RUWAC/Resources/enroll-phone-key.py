@@ -12,7 +12,7 @@ KEY_PREFIX = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"
 CAPACITY = 1024 * 1024
 
 
-def authorize(home: Path, blob: bytes) -> str:
+def authorize(home: Path, blob: bytes, comment: bytes = b"RUWAC") -> str:
     directory = home / ".ssh"
     directory.mkdir(mode=0o700, exist_ok=True)
     directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -40,7 +40,7 @@ def authorize(home: Path, blob: bytes) -> str:
                 if any(kind == b"ssh-ed25519" and value == blob for kind, value in zip(words, words[1:])):
                     return "present"
             separator = b"\n" if content and not content.endswith(b"\n") else b""
-            appended = separator + b"ssh-ed25519 " + blob + b" RUWAC\n"
+            appended = separator + b"ssh-ed25519 " + blob + b" " + comment + b"\n"
             if len(content) + len(appended) > CAPACITY:
                 raise ValueError("authorized_keys exceeds its size limit")
             try:
@@ -57,14 +57,14 @@ def authorize(home: Path, blob: bytes) -> str:
 
 def main():
     key = sys.stdin.buffer.read(257)
-    match = re.fullmatch(rb"ssh-ed25519 ([A-Za-z0-9+/]{68}) RUWAC\n", key)
+    match = re.fullmatch(rb"ssh-ed25519 ([A-Za-z0-9+/]{68}) ([A-Za-z0-9][A-Za-z0-9 ._@+\-]{0,63})\n", key)
     if not match:
         raise ValueError("invalid phone key")
     blob = match.group(1)
     decoded = base64.b64decode(blob, validate=True)
     if len(decoded) != 51 or not decoded.startswith(KEY_PREFIX):
         raise ValueError("invalid Ed25519 key encoding")
-    print(authorize(Path(pwd.getpwuid(os.getuid()).pw_dir), blob))
+    print(authorize(Path(pwd.getpwuid(os.getuid()).pw_dir), blob, match.group(2)))
 
 
 if __name__ == "__main__":

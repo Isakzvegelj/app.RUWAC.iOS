@@ -49,6 +49,14 @@ enum SSHCredential: Sendable {
     case phoneKey(NIOSSHPrivateKey)
 }
 
+enum PhoneKeyComment {
+    static func normalized(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9 ._@+\-]{0,63}/) != nil else { return nil }
+        return trimmed
+    }
+}
+
 enum PhoneKeyEnrollmentError: LocalizedError {
     case unverifiedHost, helperUnavailable, invalidPublicKey, unconfirmedInstall, unconfirmedLogin
 
@@ -153,17 +161,18 @@ final class SavedSSHTransport: RuwacTransport {
         }
     }
 
-    func enrollPhoneKey(_ key: NIOSSHPrivateKey) async throws {
+    func enrollPhoneKey(_ key: NIOSSHPrivateKey, comment: String = "RUWAC") async throws {
         try host.validate(requireUsername: true)
         guard host.auth == .password, !host.fingerprint.isEmpty else { throw PhoneKeyEnrollmentError.unverifiedHost }
         let url = Bundle.main.url(forResource: "enroll-phone-key", withExtension: "py")
         guard let url else { throw PhoneKeyEnrollmentError.helperUnavailable }
         let source = try String(contentsOf: url, encoding: .utf8)
         let publicKey = String(openSSHPublicKey: key.publicKey)
-        guard publicKey.wholeMatch(of: /ssh-ed25519 [A-Za-z0-9+\/]{68}/) != nil else {
+        guard publicKey.wholeMatch(of: /ssh-ed25519 [A-Za-z0-9+\/]{68}/) != nil,
+              PhoneKeyComment.normalized(comment) == comment else {
             throw PhoneKeyEnrollmentError.invalidPublicKey
         }
-        let output = try await connection.run(input: Data("\(publicKey) RUWAC\n".utf8),
+        let output = try await connection.run(input: Data("\(publicKey) \(comment)\n".utf8),
                                               command: "exec python3 -c " + shellQuote(source), timeout: .seconds(30))
         guard output == Data("added".utf8) || output == Data("present".utf8) else {
             throw PhoneKeyEnrollmentError.unconfirmedInstall

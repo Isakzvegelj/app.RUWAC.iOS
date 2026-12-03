@@ -34,11 +34,12 @@ struct SavedHostConnectionView: View {
     private struct Enrollment: Identifiable {
         let id = UUID()
         let key: NIOSSHPrivateKey
+        let comment: String
         let transport: SavedSSHTransport
     }
 
     private enum Sheet: Identifiable {
-        case password, fingerprint(String), publicKey(String), enrollKey(NIOSSHPrivateKey)
+        case password, fingerprint(String), publicKey(String, String), enrollKey(NIOSSHPrivateKey, String)
 
         var id: Int {
             switch self {
@@ -292,25 +293,15 @@ struct SavedHostConnectionView: View {
                         failure = error.localizedDescription
                     }
                 }
-            case .enrollKey(let key):
-                EnrollPhoneKeySheet(host: host, key: key) { password in
+            case .enrollKey(let key, let comment):
+                EnrollPhoneKeySheet(host: host, publicKey: "\(String(openSSHPublicKey: key.publicKey)) \(comment)") { password in
                     guard scenePhase == .active, enrollment == nil else { return }
                     failure = nil
                     let transport = SavedSSHTransport(host: host, credential: .password(password))
-                    enrollment = Enrollment(key: key, transport: transport)
+                    enrollment = Enrollment(key: key, comment: comment, transport: transport)
                 }
-            case .publicKey(let key):
-                NavigationStack {
-                    Form {
-                        Text("Add this public key to the SSH account before discovering sessions.")
-                        Text(verbatim: key).textSelection(.enabled)
-                    }
-                    .navigationTitle("Phone SSH Key")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("Done") { self.sheet = nil } }
-                    }
-                }
+            case .publicKey(let key, let comment):
+                PhoneSSHKeySheet(publicKey: key, comment: comment)
             }
         }
     }
@@ -339,7 +330,7 @@ struct SavedHostConnectionView: View {
     }
 
     private func reviewKeyEnrollment() {
-        do { sheet = .enrollKey(try PhoneSSHKey.load()) }
+        do { sheet = .enrollKey(try PhoneSSHKey.load(), try PhoneSSHKey.comment()) }
         catch { failure = error.localizedDescription }
     }
 
@@ -349,7 +340,7 @@ struct SavedHostConnectionView: View {
             if enrollment?.id == operation.id { enrollment = nil }
         }
         do {
-            try await operation.transport.enrollPhoneKey(operation.key)
+            try await operation.transport.enrollPhoneKey(operation.key, comment: operation.comment)
             try Task.checkCancellation()
             guard enrollment?.id == operation.id else { return }
             var updated = host
@@ -364,7 +355,7 @@ struct SavedHostConnectionView: View {
     private func showPublicKey() {
         do {
             let key = try PhoneSSHKey.load()
-            sheet = .publicKey(String(openSSHPublicKey: key.publicKey) + " RUWAC")
+            sheet = .publicKey(String(openSSHPublicKey: key.publicKey), try PhoneSSHKey.comment())
         } catch {
             failure = error.localizedDescription
         }

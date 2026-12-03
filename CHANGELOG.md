@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i10 - 2026-12-03 - ios
+- Name and copy the phone SSH public key while preserving existing machine authorization.
+
 ## v0.2.17i9 - 2026-12-03 - ios
 - Review the installed RUWAC updater before maintenance on supported Fedora hosts. Keep running terminals on their existing engine.
 - Keep PNG approval visible while reviewing the selected agent and the image preview.
