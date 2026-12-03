@@ -41,6 +41,9 @@ jobs:
           set -euo pipefail
           apt-get update -qq
           apt-get install -y --no-install-recommends ca-certificates curl python3-venv
+      - name: Install the image fixture compiler
+        if: matrix.ruwac == '0.6.3'
+        run: apt-get install -y --no-install-recommends gcc libc6-dev
       - name: Fetch and verify the Linux engine fixture
         env:
           RUWAC_VERSION: ${{ matrix.ruwac }}
@@ -55,6 +58,13 @@ jobs:
           dpkg-deb --extract "$package" ruwac-fixture
       - name: Verify daemon paste and Enter delivery
         run: python3 tests/check_real_paste.py "$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
+      - name: Verify live output and unsubmitted image drafts
+        if: matrix.ruwac == '0.6.3'
+        run: |
+          set -euo pipefail
+          daemon="$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
+          python3 -B tests/check_live_pane_events.py "$daemon"
+          python3 -B tests/check_image_draft.py "$daemon" --live-events
       - name: Prepare the loopback SSH fixture
         run: |
           set -euo pipefail
