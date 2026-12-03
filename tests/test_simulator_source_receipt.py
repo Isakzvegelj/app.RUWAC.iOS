@@ -82,6 +82,56 @@ class SimulatorSourceReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(runner.Rejected, "ParameterizedTests.swift"):
                 runner.simulator_cases(source)
 
+    def test_offline_review_uses_committed_cases_and_matches_report_digests(self):
+        import hashlib
+        from types import SimpleNamespace
+
+        commit = runner.command(["git", "rev-parse", "HEAD"]).decode().strip()
+        _, tree = runner.verified_source(commit)
+        lock = runner.command(["git", "show", f"{commit}:Package.resolved"])
+        required = runner.simulator_cases(ROOT)
+        summary = dict(result="Passed", failedTests=0, skippedTests=0, expectedFailures=0,
+                       passedTests=len(required), totalTestCount=len(required))
+        cases = [dict(nodeType="Test Case", nodeIdentifier=name + "()", result="Passed")
+                 for name in sorted(required)]
+        phone, tablet = map(str, (UUID(int=1), UUID(int=2)))
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            output = Path(temp)
+            args = SimpleNamespace(output=output, commit=commit, iphone=phone, ipad=tablet)
+            lanes = {}
+            reports = {}
+            for name, family, identifier in (("iphone", "iPhone", phone), ("ipad", "iPad", tablet)):
+                reports[name] = dict(devices=[dict(platform="iOS Simulator", modelName=family,
+                                                   deviceId=identifier)], testNodes=cases)
+                evidence = {}
+                for kind, payload in (("summary", summary), ("tests", reports[name])):
+                    path = output / f"{name}-{kind}.json"
+                    runner.json_file(path, payload)
+                    evidence[path.name] = runner.sha256(path)
+                lanes[name] = dict(status="passed", device_id=identifier, evidence_sha256=evidence)
+            receipt = dict(schema=1, status="passed", stage="complete", source_commit=commit, source_tree=tree,
+                           swift_package_lock_sha256=hashlib.sha256(lock).hexdigest(), simulator_lanes=lanes)
+            receipt_path = output / "receipt.json"
+            runner.json_file(receipt_path, receipt)
+            self.assertTrue(runner.verify_receipt(args))
+
+            runner.json_file(receipt_path, dict(receipt, source_tree="0" * 40))
+            with self.assertRaisesRegex(runner.Rejected, "different source tree"):
+                runner.verify_receipt(args)
+            runner.json_file(receipt_path, receipt)
+
+            missing = next(node["nodeIdentifier"] for node in cases
+                           if node["nodeIdentifier"].startswith("TerminalOutputTests/readAloud"))
+            shortened = [node for node in cases if node["nodeIdentifier"] != missing]
+            path = output / "ipad-tests.json"
+            runner.json_file(path, dict(reports["ipad"], testNodes=shortened))
+            with self.assertRaisesRegex(runner.Rejected, "digest does not match"):
+                runner.verify_receipt(args)
+            lanes["ipad"]["evidence_sha256"][path.name] = runner.sha256(path)
+            runner.json_file(receipt_path, receipt)
+            with self.assertRaisesRegex(runner.Rejected, "iPad requires exactly one passing result"):
+                runner.verify_receipt(args)
+
     def test_device_selection_rejects_reversed_families(self):
         phone, tablet = map(str, (UUID(int=1), UUID(int=2)))
         def device(udid, family):
