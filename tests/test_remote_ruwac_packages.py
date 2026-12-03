@@ -1,7 +1,10 @@
+from contextlib import nullcontext
 import hashlib
+import json
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -209,6 +212,88 @@ class DebianPackageContractTests(unittest.TestCase):
                 PACKAGES.debian_package_operation('install', self.review, None)
             invoke.assert_called_once()
             self.assertEqual(invoke.call_args.args[0][:3], ['/usr/bin/gh', 'attestation', 'verify'])
+
+
+class PerUserPackageTests(unittest.TestCase):
+    def setUp(self):
+        self.prefix = Path('/fixture/home/.local')
+        self.name = 'ruwac-0.6.3-fedora44-x86_64-testing.tar.gz'
+        self.review = dict(tag='v0.6.3', commit='a' * 40, digest='b' * 64, installed=None, desktop=False)
+        self.assets = {self.name: ('package', 1, 'b' * 64), self.name + '.sigstore.json': ('attestation', 1, 'c' * 64)}
+
+    def test_per_user_review_is_read_only_and_refuses_a_replaced_release(self):
+        with patch.object(PACKAGES, 'user_package_eligible', return_value=True), \
+                patch.object(PACKAGES, 'installed_user_package', return_value=(None, False)), \
+                patch.object(PACKAGES, 'per_user_release', return_value=(self.review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'download_release_asset') as download:
+            status = PACKAGES.per_user_operation('inspect-user', None, None, self.prefix)
+            self.assertEqual(status['user'], self.review)
+            self.assertFalse(status['installed'])
+            with self.assertRaisesRegex(RuntimeError, 'changed'):
+                PACKAGES.per_user_operation('install', dict(self.review, digest='c' * 64), None, self.prefix)
+            download.assert_not_called()
+
+    def test_approval_uses_exact_attestation_without_sudo_and_retains_desktop(self):
+        selected = str(self.prefix / 'bin/ruwac')
+        review = dict(self.review, installed='0.6.2', desktop=True)
+        with patch.object(PACKAGES, 'user_package_eligible', return_value=True), \
+                patch.object(PACKAGES, 'installed_user_package',
+                             side_effect=[('0.6.2', True), ('0.6.2', True), ('0.6.3', True)]), \
+                patch.object(PACKAGES, 'per_user_release', return_value=(review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'download_release_asset') as download, \
+                patch.object(PACKAGES, 'verify_package_provenance') as verify, \
+                patch.object(PACKAGES, 'unpack_user_bundle', return_value=Path('/fixture/attested')), \
+                patch.object(PACKAGES, 'default_binary', return_value=selected), \
+                patch.object(PACKAGES, 'user_update_lock', return_value=nullcontext()), \
+                patch.object(PACKAGES, 'require_package_success') as installer:
+            result = PACKAGES.per_user_operation('maintain', review, selected, self.prefix)
+        self.assertTrue(result['changed'])
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(verify.call_args.args[2], review)
+        argv = installer.call_args.args[0]
+        self.assertEqual(argv[1:], ['/fixture/attested/install-user.py', '--build-root', '/fixture/attested',
+                                   '--prefix', str(self.prefix), '--desktop'])
+
+    def test_current_user_release_checks_the_exact_commit_without_reinstalling(self):
+        selected = str(self.prefix / 'bin/ruwac')
+        review = dict(self.review, installed='0.6.3')
+        with patch.object(PACKAGES, 'user_package_eligible', return_value=True), \
+                patch.object(PACKAGES, 'installed_user_package', return_value=('0.6.3', False)) as installed, \
+                patch.object(PACKAGES, 'per_user_release', return_value=(review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'download_release_asset') as download:
+            result = PACKAGES.per_user_operation('maintain', review, selected, self.prefix)
+            self.assertFalse(result['changed'])
+            installed.assert_called_with(self.prefix, selected, expected_commit=review['commit'])
+            installed.side_effect = [('0.6.3', False), RuntimeError('Receipt commit changed')]
+            with self.assertRaisesRegex(RuntimeError, 'Receipt commit changed'):
+                PACKAGES.per_user_operation('maintain', review, selected, self.prefix)
+            download.assert_not_called()
+
+    def test_user_route_checks_an_owned_receipt_and_does_not_follow_redirected_paths(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            prefix = Path(scratch) / '.local'
+            base = prefix / 'lib/ruwac'
+            release = base / 'releases/0.6.3'
+            release.mkdir(parents=True)
+            commands = prefix / 'bin'
+            commands.mkdir()
+            (base / 'current').symlink_to('releases/0.6.3')
+            (commands / 'ruwac').symlink_to('../lib/ruwac/current/ruwac')
+            binary = release / 'ruwac'
+            binary.write_bytes(b'checked binary')
+            binary.chmod(0o700)
+            receipt = release / 'installation.json'
+            receipt.write_text(json.dumps({'version': '0.6.3', 'source_commit': 'a' * 40, 'dirty': False,
+                                           'artifacts': {'ruwac': hashlib.sha256(binary.read_bytes()).hexdigest()}}))
+            receipt.chmod(0o600)
+            self.assertEqual(PACKAGES.installed_user_package(prefix, str(commands / 'ruwac')), ('0.6.3', False))
+            binary.write_bytes(b'unexpected content')
+            with self.assertRaisesRegex(RuntimeError, 'differs from its receipt'):
+                PACKAGES.installed_user_package(prefix, str(commands / 'ruwac'))
+            redirected = Path(scratch) / 'redirected'
+            redirected.symlink_to(prefix)
+            with self.assertRaisesRegex(RuntimeError, 'directory is unsafe'):
+                PACKAGES.installed_user_package(redirected, None)
 
 
 if __name__ == "__main__":

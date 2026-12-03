@@ -6,7 +6,35 @@ struct RemotePackageStatus: Decodable, Sendable {
     let managed: Bool
     let debian: DebianPackageRelease?
     let fedora: FedoraPackageReview?
+    let user: UserPackageReview?
+    let perUserAvailable: Bool?
     let reason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case supported, installed, managed, debian, fedora, user, reason
+        case perUserAvailable = "per_user_available"
+    }
+}
+
+struct UserPackageReview: Codable, Sendable {
+    let tag: String
+    let commit: String
+    let digest: String
+    let installed: String?
+    let desktop: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case tag, commit, digest, installed, desktop
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(tag, forKey: .tag)
+        try container.encode(commit, forKey: .commit)
+        try container.encode(digest, forKey: .digest)
+        try container.encode(installed, forKey: .installed)
+        try container.encode(desktop, forKey: .desktop)
+    }
 }
 
 struct FedoraPackageReview: Codable, Sendable {
@@ -26,6 +54,7 @@ struct RemotePackageReceipt: Decodable, Sendable {
 
 enum PackageReviewOperation: String, Sendable {
     case inspect, install, maintain
+    case inspectUser = "inspect-user"
 }
 
 struct PackageReview: Identifiable {
@@ -34,6 +63,7 @@ struct PackageReview: Identifiable {
     let operation: PackageReviewOperation
     var debian: DebianPackageRelease? = nil
     var fedora: FedoraPackageReview? = nil
+    var user: UserPackageReview? = nil
 }
 
 enum RemotePackageError: LocalizedError {

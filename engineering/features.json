@@ -78,5 +78,10 @@
     "behavior": "Filter the verified dashboard by provider, machine and session, then return from fullscreen without losing the selected draft",
     "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
     "method": "testDashboardSearchOpensExactPaneAndReturnsFromFullscreen"
+  },
+  "IOS-PACKAGE-002": {
+    "behavior": "Verify the exact signed Fedora per-user bundle before authorizing a non-root installation",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testPerUserBundleUsesOnlyTheApprovedReleaseAfterCancellation"
   }
 }

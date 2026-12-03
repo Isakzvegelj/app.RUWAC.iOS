@@ -270,10 +270,15 @@ final class SavedSSHTransport: RuwacTransport {
         try await exchangePackages(.inspect, timeout: .seconds(45))
     }
 
+    func inspectPerUserPackages() async throws -> RemotePackageStatus {
+        try await exchangePackages(.inspectUser, timeout: .seconds(90))
+    }
+
     func applyReviewedPackages(_ review: PackageReview) async throws -> RemotePackageReceipt {
         guard HostTabIdentity(review.verifiedHost) == HostTabIdentity(host),
-              review.operation != .inspect else { throw RemotePackageError.unsupportedHost }
-        return try await exchangePackages(review.operation, debian: review.debian, fedora: review.fedora, timeout: .seconds(420))
+              review.operation == .install || review.operation == .maintain else { throw RemotePackageError.unsupportedHost }
+        return try await exchangePackages(review.operation, debian: review.debian, fedora: review.fedora,
+                                          user: review.user, timeout: .seconds(420))
     }
 
     private struct PackageRequest: Encodable {
@@ -281,6 +286,7 @@ final class SavedSSHTransport: RuwacTransport {
         let operation: String
         let debian: DebianPackageRelease?
         let fedora: FedoraPackageReview?
+        let user: UserPackageReview?
     }
 
     private struct PackageResponse<T: Decodable>: Decodable {
@@ -291,7 +297,8 @@ final class SavedSSHTransport: RuwacTransport {
 
     private func exchangePackages<T: Decodable>(_ operation: PackageReviewOperation,
                                                debian: DebianPackageRelease? = nil,
-                                               fedora: FedoraPackageReview? = nil, timeout: TimeAmount) async throws -> T {
+                                               fedora: FedoraPackageReview? = nil,
+                                               user: UserPackageReview? = nil, timeout: TimeAmount) async throws -> T {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty, host.executable == SavedHost.defaultExecutable else {
             throw RemotePackageError.unsupportedHost
@@ -300,7 +307,7 @@ final class SavedSSHTransport: RuwacTransport {
             throw RemotePackageError.helperUnavailable
         }
         let source = try String(contentsOf: helper, encoding: .utf8)
-        let request = PackageRequest(operation: operation.rawValue, debian: debian, fedora: fedora)
+        let request = PackageRequest(operation: operation.rawValue, debian: debian, fedora: fedora, user: user)
         let input = try JSONEncoder().encode(request)
         let data = try await connection.run(input: input, command: "exec python3 -c " + shellQuote(source), timeout: timeout)
         guard data.count <= 16_384, let receipt = try? JSONDecoder().decode(PackageResponse<T>.self, from: data),

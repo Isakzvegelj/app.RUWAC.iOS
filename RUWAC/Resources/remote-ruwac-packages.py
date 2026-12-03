@@ -1,4 +1,7 @@
-"""Manage reviewed Fedora COPR and signed Debian release packages over SSH."""
+"""Manage reviewed Fedora, Debian and per-user packages over SSH."""
+from contextlib import contextmanager
+import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -9,7 +12,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -264,26 +269,36 @@ def release_commit(tag):
     return target['sha']
 
 
-def latest_debian_release():
+def stable_linux_release():
     release = api_object('/releases/latest')
     tag = release.get('tag_name') or ''
     if not RELEASE_TAG.fullmatch(tag) or release.get('draft') is not False or release.get('prerelease') is not False:
         raise RuntimeError('GitHub did not report a stable RUWAC release.')
-    package = 'ruwac_' + tag[1:] + '-1_amd64.deb'
-    expected_sizes = {package: 32 * 1024 * 1024, package + '.sha256': 1_024, package + '.sigstore.json': 256 * 1024}
+    return release, tag
+
+
+def verified_release_assets(release, tag, expected_sizes):
     assets = {}
     for name, limit in expected_sizes.items():
         matches = [asset for asset in release.get('assets', []) if isinstance(asset, dict) and asset.get('name') == name]
         if len(matches) != 1:
-            raise RuntimeError('The stable RUWAC release lacks the Debian package or its verification assets.')
+            raise RuntimeError('The stable RUWAC release lacks a required asset.')
         asset = matches[0]
         url = RELEASE_DOWNLOAD + tag + '/' + name
         digest = asset.get('digest') or ''
         if (asset.get('browser_download_url') != url or asset.get('state') != 'uploaded'
                 or not isinstance(asset.get('size'), int) or not 0 < asset['size'] <= limit
                 or not digest.startswith('sha256:') or not DIGEST.fullmatch(digest[7:])):
-            raise RuntimeError('Invalid metadata for a RUWAC Debian release asset.')
+            raise RuntimeError('Invalid metadata for a RUWAC release asset.')
         assets[name] = (url, asset['size'], digest[7:])
+    return assets
+
+
+def latest_debian_release():
+    release, tag = stable_linux_release()
+    package = 'ruwac_' + tag[1:] + '-1_amd64.deb'
+    limits = {package: 32 * 1024 * 1024, package + '.sha256': 1_024, package + '.sigstore.json': 256 * 1024}
+    assets = verified_release_assets(release, tag, limits)
     review = dict(tag=tag, commit=release_commit(tag), digest=assets[package][2])
     return review, package, assets
 
@@ -301,7 +316,7 @@ def verify_package_provenance(archive, bundle, review, directory):
     require_package_success([verifier, 'attestation', 'verify', str(archive), '--bundle', str(bundle),
                              '--repo', RELEASE_REPO, '--signer-workflow', RELEASE_WORKFLOW, '--source-ref',
                              'refs/tags/' + review['tag'], '--source-digest', review['commit'], '--deny-self-hosted-runners'],
-                            'The Debian package failed GitHub provenance verification.', 65, env=env)
+                            'The RUWAC package failed GitHub provenance verification.', 65, env=env)
 
 
 def debian_package_operation(operation, reviewed, current):
@@ -358,8 +373,245 @@ def debian_package_operation(operation, reviewed, current):
     return dict(status='Installed verified RUWAC Debian package ' + expected_version + '.', changed=True)
 
 
-def package_operation(operation, reviewed=None, fedora=None):
+MAX_TESTING_BUNDLE = 128 * 1024 * 1024
+MAX_TESTING_EXPANSION = 256 * 1024 * 1024
+
+
+def user_package_eligible(current, prefix):
+    if (os.geteuid() == 0 or sys.version_info < (3, 12) or platform.system() != 'Linux'
+            or platform.machine() != 'x86_64' or not shutil.which('gh') or distribution_install()
+            or (current is not None and current != str(prefix / 'bin/ruwac'))):
+        return False
+    try:
+        values = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line)
+        return (values.get('ID', '').strip('"'), values.get('VERSION_ID', '').strip('"')) == ('fedora', '44')
+    except (OSError, ValueError):
+        return False
+
+
+def user_directory(path, *, create=False):
+    if create:
+        path.mkdir(mode=0o700, exist_ok=True)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise RuntimeError('An existing per-user RUWAC directory is unsafe. Check it on the host.')
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as data:
+        for chunk in iter(lambda: data.read(64 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def installed_user_package(prefix, current, expected_commit=None):
+    base = prefix / 'lib/ruwac'
+    commands = prefix / 'bin'
+    for folder in (prefix, commands, prefix / 'lib', base, base / 'releases'):
+        user_directory(folder)
+    link = base / 'current'
+    if current is None and not link.exists() and not link.is_symlink() and not (commands / 'ruwac').is_symlink():
+        if (commands / 'ruwac-desktop').exists() or (commands / 'ruwac-desktop').is_symlink():
+            raise RuntimeError('An existing per-user desktop path has no reviewed RUWAC installation.')
+        return None, False
+    if current != str(commands / 'ruwac') or not link.is_symlink():
+        raise RuntimeError('The selected executable is not an owned RUWAC per-user installation.')
+    target = str(link.readlink())
+    if not target.startswith('releases/') or not RELEASE_TAG.fullmatch('v' + target.removeprefix('releases/')):
+        raise RuntimeError('The RUWAC current-release link is invalid.')
+    version = target.removeprefix('releases/')
+    folder = base / target
+    user_directory(folder)
+    receipt = folder / 'installation.json'
+    info = receipt.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_size > 8192:
+        raise RuntimeError('The RUWAC installation receipt could not be verified.')
+    manifest = json.loads(receipt.read_text())
+    if not isinstance(manifest, dict):
+        raise RuntimeError('The per-user RUWAC installation receipt is unrecognized.')
+    artifacts = manifest.get('artifacts')
+    if (manifest.get('version') != version or manifest.get('dirty') is not False
+            or not COMMIT.fullmatch(manifest.get('source_commit') or '')
+            or (expected_commit is not None and manifest.get('source_commit') != expected_commit)
+            or not isinstance(artifacts, dict) or set(artifacts) not in ({'ruwac'}, {'ruwac', 'ruwac-desktop'})):
+        raise RuntimeError('The per-user RUWAC installation receipt is unrecognized.')
+    for name, sha in artifacts.items():
+        binary = folder / name
+        command = commands / name
+        info = binary.lstat()
+        if (not command.is_symlink() or str(command.readlink()) != '../lib/ruwac/current/' + name
+                or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022
+                or info.st_size > MAX_TESTING_BUNDLE or not isinstance(sha, str) or not DIGEST.fullmatch(sha)
+                or file_digest(binary) != sha):
+            raise RuntimeError('An installed RUWAC command differs from its receipt.')
+    desktop = 'ruwac-desktop' in artifacts
+    if not desktop and ((commands / 'ruwac-desktop').exists() or (commands / 'ruwac-desktop').is_symlink()):
+        raise RuntimeError('An existing desktop path differs from the RUWAC receipt.')
+    return version, desktop
+
+
+def per_user_release(installed, desktop):
+    release, tag = stable_linux_release()
+    version = tag[1:]
+    commit = release_commit(tag)
+    name = 'ruwac-' + version + '-fedora44-x86_64-testing.tar.gz'
+    delivery = [name, 'ruwac-' + version + '-1.fc44.x86_64.rpm',
+                'ruwac-desktop-' + version + '-1.fc44.x86_64.rpm']
+    limits = {item: MAX_TESTING_BUNDLE for item in delivery}
+    limits.update({item + '.sigstore.json': 1024 * 1024 for item in delivery})
+    assets = verified_release_assets(release, tag, limits)
+    runs = api_object('/actions/runs?head_sha=' + commit + '&event=push&per_page=100').get('workflow_runs', [])
+    matching = [run['id'] for run in runs if run.get('head_sha') == commit and run.get('head_branch') == 'main'
+                and run.get('path') == '.github/workflows/quality.yml' and type(run.get('id')) is int]
+    if not matching:
+        raise RuntimeError('The exact release commit has no completed quality and privacy verification.')
+    jobs = api_object('/actions/runs/' + str(max(matching)) + '/jobs?per_page=100').get('jobs', [])
+    for job in ('quality', 'privacy'):
+        if [value.get('conclusion') for value in jobs if value.get('name') == job] != ['success']:
+            raise RuntimeError('The exact release commit has no completed quality and privacy verification.')
+    review = dict(tag=tag, commit=commit, digest=assets[name][2], installed=installed, desktop=desktop)
+    return review, name, assets
+
+
+def download_release_asset(asset, destination):
+    url, size, digest = asset
+    request = urllib.request.Request(url, headers={'User-Agent': 'RUWAC-package-review'})
+    opener = urllib.request.build_opener(ReleaseRedirect())
+    count = 0
+    sha = hashlib.sha256()
+    with opener.open(request, timeout=16) as response, destination.open('xb') as output:
+        deadline = time.monotonic() + 100
+        while chunk := response.read(64 * 1024):
+            count += len(chunk)
+            if count > size or time.monotonic() > deadline:
+                raise RuntimeError('The RUWAC release asset exceeded its declared size or time limit.')
+            sha.update(chunk)
+            output.write(chunk)
+    if count != size or sha.hexdigest() != digest:
+        raise RuntimeError('A RUWAC release asset failed its GitHub checksum.')
+
+
+class BoundedTestingArchive:
+    def __init__(self, stream):
+        self.stream, self.count = stream, 0
+
+    def read(self, size=-1):
+        block = self.stream.read(min(size if size >= 0 else 65536, 65536))
+        self.count += len(block)
+        if self.count > MAX_TESTING_EXPANSION:
+            raise RuntimeError('The expanded RUWAC testing archive exceeds its size limit.')
+        return block
+
+
+def unpack_user_bundle(archive, directory, name, review):
+    root_name = name.removesuffix('.tar.gz')
+    names = set()
+    total = 0
+    with gzip.open(archive, 'rb') as stream, tarfile.open(fileobj=BoundedTestingArchive(stream), mode='r|') as bundle:
+        for member in bundle:
+            parts = member.name.split('/')
+            total += member.size
+            if (len(names) >= 2000 or len(member.name) > 1024 or member.name in names
+                    or parts[0] != root_name or any(part in ('', '.', '..') for part in parts)
+                    or '\\' in member.name or member.type not in (tarfile.DIRTYPE, tarfile.REGTYPE, tarfile.AREGTYPE)
+                    or member.size < 0 or member.size > MAX_TESTING_BUNDLE or total > MAX_TESTING_EXPANSION):
+                raise RuntimeError('Unsafe RUWAC testing archive entry.')
+            names.add(member.name)
+            destination = directory.joinpath(*parts)
+            if member.isdir():
+                destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+            else:
+                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with bundle.extractfile(member) as data, destination.open('xb') as output:
+                    shutil.copyfileobj(data, output, length=64 * 1024)
+                destination.chmod(0o700 if member.mode & 0o100 else 0o600)
+    root = directory / root_name
+    manifest = root / 'bundle.json'
+    installer = root / 'install-user.py'
+    if not installer.is_file() or not manifest.is_file() or manifest.stat().st_size > 1024 * 1024:
+        raise RuntimeError('The RUWAC testing bundle lacks its manifest or installer.')
+    metadata = json.loads(manifest.read_text())
+    expected = dict(schema=1, kind='fedora-testing-bundle', version=review['tag'][1:], source_commit=review['commit'],
+                    distribution='fedora', distribution_version='44', architecture='x86_64',
+                    security_qualified=False, known_advisories=['RUSTSEC-2023-0071'])
+    if not isinstance(metadata, dict) or any(metadata.get(key) != value for key, value in expected.items()):
+        raise RuntimeError('The RUWAC testing bundle differs from the reviewed release or qualification.')
+    return root
+
+
+@contextmanager
+def user_update_lock():
+    # Match the Linux updater lock so it cannot change the active release during installation.
+    cache_home = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+    if not cache_home.is_absolute():
+        raise RuntimeError('The RUWAC update cache has an invalid location.')
+    folders = (cache_home, cache_home / 'RUWAC', cache_home / 'RUWAC/updates')
+    for folder in folders:
+        user_directory(folder, create=not (folder.exists() or folder.is_symlink()))
+    fd = os.open(folders[-1] / '.update.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077:
+            raise RuntimeError('The RUWAC update lock is unsafe.')
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Another RUWAC update is active. Check the host before continuing.') from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def per_user_operation(operation, approved, current, prefix):
+    if not user_package_eligible(current, prefix):
+        raise RuntimeError('Per-user bundles require Fedora 44 x86-64, Python 3.12 or later, GitHub CLI and a non-root account without another active installation.')
+    installed, desktop = installed_user_package(prefix, current)
+    review, name, assets = per_user_release(installed, desktop)
+    if operation == 'inspect-user':
+        return dict(supported=True, installed=installed is not None, managed=installed is not None, user=review)
+    if approved != review or (operation == 'install') != (installed is None):
+        raise RuntimeError('The per-user release or active installation changed. Review it again.')
+    expected_version = review['tag'][1:]
+    if installed == expected_version:
+        installed_user_package(prefix, current, expected_commit=review['commit'])
+        return dict(status='The verified per-user RUWAC release is current.', changed=False)
+    if installed and tuple(map(int, installed.split('.'))) > tuple(map(int, expected_version.split('.'))):
+        raise RuntimeError('A newer user installation is already active. No downgrade was performed.')
+    with tempfile.TemporaryDirectory(prefix='ruwac-user-package-') as scratch:
+        directory = Path(scratch)
+        archive = directory / name
+        attestation = directory / (name + '.sigstore.json')
+        download_release_asset(assets[name], archive)
+        download_release_asset(assets[attestation.name], attestation)
+        verify_package_provenance(archive, attestation, review, directory)
+        bundle = unpack_user_bundle(archive, directory, name, review)
+        with user_update_lock():
+            current = default_binary()
+            if (not user_package_eligible(current, prefix)
+                    or installed_user_package(prefix, current) != (installed, desktop)):
+                raise RuntimeError('The host’s per-user RUWAC installation changed during review.')
+            installer = [sys.executable, str(bundle / 'install-user.py'), '--build-root', str(bundle), '--prefix', str(prefix)]
+            if desktop:
+                installer.append('--desktop')
+            require_package_success(installer, 'The verified per-user installer did not confirm completion. Check the host before retrying.', 120)
+            if installed_user_package(prefix, default_binary(), review['commit']) != (expected_version, desktop):
+                raise RuntimeError('Could not confirm the reviewed per-user installation after installation.')
+    return dict(status='Installed verified per-user RUWAC ' + expected_version + '. Running terminals keep their engine.', changed=True)
+
+
+def package_operation(operation, reviewed=None, fedora=None, user=None):
     current = default_binary()
+    prefix = Path.home() / '.local'
+    if operation == 'inspect-user' or user is not None:
+        return per_user_operation(operation, user, current, prefix)
+    if current == str(prefix / 'bin/ruwac') and user_package_eligible(current, prefix):
+        if operation != 'inspect':
+            raise RuntimeError('Review the per-user installation before making changes.')
+        return dict(supported=False, installed=True, managed=True, per_user_available=True)
     if fedora is not None:
         if operation != 'maintain' or not fedora_copr_supported():
             raise RuntimeError('The host no longer supports the reviewed Fedora package operation.')
@@ -369,8 +621,17 @@ def package_operation(operation, reviewed=None, fedora=None):
     if reviewed is not None:
         raise RuntimeError('The host no longer supports the reviewed Debian delivery.')
     if operation == "inspect":
-        supported = fedora_copr_supported()
+        per_user = user_package_eligible(current, prefix)
+        try:
+            supported = fedora_copr_supported()
+        except RuntimeError as error:
+            if not per_user:
+                raise
+            return dict(supported=False, installed=current is not None, managed=False,
+                        reason=str(error), per_user_available=True)
         status = dict(supported=supported, installed=current is not None, managed=distribution_install())
+        if per_user:
+            status['per_user_available'] = True
         if supported and status['managed']:
             update = inspect_fedora_updater(current)
             if update is not None:
@@ -393,14 +654,14 @@ def main():
     if len(wire) > 2048:
         raise ValueError("Request exceeds its size limit")
     request = json.loads(wire)
-    if not isinstance(request, dict) or set(request) not in ({"id", "operation"}, {"id", "operation", "debian"}, {"id", "operation", "fedora"}) or str(UUID(request["id"])) != request["id"]:
+    if not isinstance(request, dict) or set(request) not in ({"id", "operation"}, {"id", "operation", "debian"}, {"id", "operation", "fedora"}, {"id", "operation", "user"}) or str(UUID(request["id"])) != request["id"]:
         raise ValueError("Invalid package request")
     operation = request["operation"]
-    if operation not in {"inspect", "install", "maintain"}:
+    if operation not in {"inspect", "inspect-user", "install", "maintain"}:
         raise ValueError("Invalid package operation")
     reviewed = request.get("debian")
-    if reviewed is not None:
-        if (operation == "inspect" or not isinstance(reviewed, dict) or set(reviewed) != {"tag", "commit", "digest"}
+    if "debian" in request:
+        if (operation not in {"install", "maintain"} or not isinstance(reviewed, dict) or set(reviewed) != {"tag", "commit", "digest"}
                 or not all(isinstance(value, str) for value in reviewed.values())
                 or not RELEASE_TAG.fullmatch(reviewed["tag"]) or not COMMIT.fullmatch(reviewed["commit"])
                 or not DIGEST.fullmatch(reviewed["digest"])):
@@ -410,9 +671,19 @@ def main():
         if (operation != "maintain" or not isinstance(fedora, dict) or set(fedora) != {"installed"}
                 or not isinstance(fedora["installed"], str) or not FEDORA_RPM.fullmatch(fedora["installed"])):
             raise ValueError("Invalid Fedora review")
+    user = request.get("user")
+    if "user" in request:
+        if (operation not in {"install", "maintain"} or not isinstance(user, dict)
+                or set(user) != {"tag", "commit", "digest", "installed", "desktop"}
+                or not all(isinstance(user[key], str) for key in ("tag", "commit", "digest"))
+                or not RELEASE_TAG.fullmatch(user["tag"]) or not COMMIT.fullmatch(user["commit"])
+                or not DIGEST.fullmatch(user["digest"]) or type(user["desktop"]) is not bool
+                or (user["installed"] is not None and (not isinstance(user["installed"], str)
+                    or not RELEASE_TAG.fullmatch("v" + user["installed"])))):
+            raise ValueError("Invalid per-user package review")
     response = dict(id=request["id"])
     try:
-        response["result"] = package_operation(operation, reviewed, fedora)
+        response["result"] = package_operation(operation, reviewed, fedora, user)
     except RuntimeError as error:
         response["issue"] = str(error)
     except (OSError, ValueError, subprocess.TimeoutExpired):

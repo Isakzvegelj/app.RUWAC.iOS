@@ -10,6 +10,11 @@ struct RemotePackagesView: View {
         let connection: SavedSSHTransport
     }
 
+    private struct UserCheck: Identifiable {
+        let id = UUID()
+        let connection: SavedSSHTransport
+    }
+
     private struct Pending: Identifiable {
         let review: PackageReview
         let connection: SavedSSHTransport
@@ -22,6 +27,7 @@ struct RemotePackagesView: View {
     @State private var reviewed: Pending?
     @State private var confirming = false
     @State private var active: Pending?
+    @State private var userCheck: UserCheck?
     @State private var receipt: RemotePackageReceipt?
     @State private var issue: String?
     @State private var recheckRequired = false
@@ -68,18 +74,28 @@ struct RemotePackagesView: View {
                             reviewed = Pending(review: review, connection: checked.connection)
                             confirming = true
                         }
-                        .disabled(active != nil || recheckRequired)
+                        .disabled(active != nil || userCheck != nil || recheckRequired)
+                    } else if checked.status.perUserAvailable == true && checked.status.installed {
+                        Text("Per-user RUWAC installation")
                     } else if let reason = checked.status.reason {
                         Text(verbatim: reason)
                     } else {
                         Text("No supported RUWAC package source is available for this host.")
                     }
+                    if checked.status.perUserAvailable == true {
+                        Button(checked.status.installed ? "Check Per-User Update" : "Check Per-User Install") {
+                            issue = nil
+                            userCheck = UserCheck(connection: checked.connection)
+                        }
+                        .disabled(active != nil || userCheck != nil || recheckRequired)
+                    }
                     Button("Check Again") {
                         recheckRequired = false
                         refresh()
                     }
-                    .disabled(active != nil)
+                    .disabled(active != nil || userCheck != nil)
                 }
+                if userCheck != nil { ProgressView("Checking the Per-User Release…") }
                 if active != nil { ProgressView("Running Approved Package Operation…") }
                 if let receipt { Text(verbatim: receipt.status) }
                 if let issue { Text(verbatim: issue).foregroundStyle(.secondary) }
@@ -87,7 +103,7 @@ struct RemotePackagesView: View {
         }
         .navigationBarBackButtonHidden(active != nil)
         .alert("Run the reviewed package operation?", isPresented: $confirming, presenting: reviewed) { pending in
-            Button(pending.review.operation == .install ? "Install RUWAC" : "Maintain RUWAC Packages") {
+            Button(approvalTitle(pending.review)) {
                 guard scenePhase == .active, active == nil, reviewed?.id == pending.id else { return }
                 reviewed = nil
                 issue = nil
@@ -96,12 +112,30 @@ struct RemotePackagesView: View {
             }
             Button("Cancel", role: .cancel) { reviewed = nil }
         } message: { pending in
-            if let release = pending.review.debian {
+            if let release = pending.review.user {
+                let current = release.installed.map { "Installed \($0)." } ?? "No existing per-user installation."
+                Text("On \(host.login), install the signed Fedora testing bundle \(release.tag) for this account. \(current) Running terminals keep their engine.\n\nCommit \(release.commit)\nSHA-256 \(release.digest)")
+            } else if let release = pending.review.debian {
                 Text("On \(host.login), verify the published RUWAC \(release.tag) Debian package and authorize APT to install it. Existing terminals stay open.")
             } else if let updater = pending.review.fedora {
                 Text("On \(host.login), check for an update to \(updater.installed) using the installed RUWAC package updater. Existing terminals stay open.")
             } else {
                 Text("On \(host.login), RUWAC uses the shared zvegelj/apps COPR and this account’s passwordless sudo policy. It keeps existing terminals running.")
+            }
+        }
+        .task(id: userCheck?.id) {
+            guard let check = userCheck else { return }
+            defer { if userCheck?.id == check.id { userCheck = nil } }
+            do {
+                let status = try await check.connection.inspectPerUserPackages()
+                guard !Task.isCancelled, userCheck?.id == check.id, scenePhase == .active else { return }
+                guard let release = status.user, status.supported else { throw RemotePackageError.unconfirmed }
+                let operation: PackageReviewOperation = status.installed ? .maintain : .install
+                reviewed = Pending(review: PackageReview(verifiedHost: host, operation: operation, user: release),
+                                   connection: check.connection)
+                confirming = true
+            } catch {
+                if !Task.isCancelled, userCheck?.id == check.id { issue = error.localizedDescription }
             }
         }
         .task(id: active?.id) {
@@ -121,7 +155,18 @@ struct RemotePackagesView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { confirming = false; reviewed = nil }
+            if phase == .background {
+                userCheck = nil
+                confirming = false
+                reviewed = nil
+            }
         }
+    }
+
+    private func approvalTitle(_ review: PackageReview) -> LocalizedStringKey {
+        if review.user != nil {
+            return review.operation == .install ? "Install RUWAC for This Account" : "Update RUWAC for This Account"
+        }
+        return review.operation == .install ? "Install RUWAC" : "Maintain RUWAC Packages"
     }
 }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i13 - 2026-12-03 - ios
+- Review and install the signed Fedora 44 per-user bundle over pinned SSH without sudo. Keep an existing desktop installation and running terminal engines.
+
 ## v0.2.17i12 - 2026-12-03 - ios
 - Inspect the exact Debian package commit and SHA-256 before granting APT permission. Verify provenance with an isolated GitHub CLI configuration that leaves the SSH account’s GitHub credentials out of verification.
 - Combine provider, machine and session terms in Agents search. Return from fullscreen to the dashboard that opened the selected pane and keep its draft.
