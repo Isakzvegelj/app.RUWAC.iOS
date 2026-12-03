@@ -65,6 +65,14 @@ jobs:
           daemon="$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
           python3 -B tests/check_live_pane_events.py "$daemon"
           python3 -B tests/check_image_draft.py "$daemon" --live-events
+      - name: Verify reviewed pane and thread routes
+        if: matrix.ruwac == '0.6.3'
+        run: |
+          set -euo pipefail
+          daemon="$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
+          python3 -B tests/check_pane_route.py "$daemon"
+          python3 -B tests/check_picker_receipt.py "$daemon"
+          python3 -B tests/check_thread_resume_route.py "$daemon" --live-events
       - name: Prepare the loopback SSH fixture
         run: |
           set -euo pipefail
