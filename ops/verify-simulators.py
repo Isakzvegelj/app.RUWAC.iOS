@@ -112,9 +112,24 @@ def simulator_cases(source):
     cases = required_cases(source)
     for suite in ("HostNavigationTests", "HostCatalogNavigationTests"):
         cases.update(xctest_cases(source / "RUWACUITests" / f"{suite}.swift", suite))
-    key_tests = source / "RUWACTests/PhoneSSHKeyTests.swift"
-    if key_tests.exists():
-        cases.update(xctest_cases(key_tests, key_tests.stem))
+    for target in ("RUWACTests", "RUWACUITests"):
+        for path in sorted((source / target).rglob("*.swift")):
+            contents = path.read_text()
+            suite = path.stem
+            xctest_suites = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", contents)
+            if xctest_suites:
+                require(xctest_suites == [suite], f"Unrecognized XCTest suite layout in {path.name}.")
+                cases.update(xctest_cases(path, suite))
+            annotations = re.findall(r"^\s*(?:@MainActor\s+)?@Test\b", contents, re.M)
+            if annotations:
+                names = re.findall(
+                    r"^\s*(?:@MainActor\s+)?@Test(?:\([^\n]*\))?\s+"
+                    r"(?:@MainActor\s+)?func\s+(\w+)\(\s*\)", contents, re.M,
+                )
+                require(not xctest_suites and re.search(rf"\bstruct\s+{re.escape(suite)}\b", contents)
+                        and len(set(names)) == len(annotations),
+                        f"Unrecognized Swift Testing declarations in {path.name}.")
+                cases.update(f"{suite}/{name}" for name in names)
     return cases
 
 
@@ -147,7 +162,11 @@ def run_lane(name, identifier, source, output, env, lock, required):
         json_file(tests_path, report)
         if "issue" not in record:
             require(sha256(generated_lock) == lock, "Xcode changed the locked Swift package versions.")
-            actual = check_lane("iPhone" if name == "iphone" else "iPad", summary, report, required)
+            try:
+                actual = check_lane("iPhone" if name == "iphone" else "iPad",
+                                    summary, report, required, complete=True)
+            except ValueError as error:
+                raise Rejected(str(error)) from error
             require(actual == UUID(identifier), "The result used a different simulator.")
             record["required_passes"] = sorted(required)
             record["status"] = "passed"

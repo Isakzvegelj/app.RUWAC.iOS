@@ -264,4 +264,4 @@ python3 ops/verify-simulators.py .artifacts/cockpit-run --commit "$(git rev-pars
 
 The runner extracts the commit, checks the generated package lock, starts an independent loopback fixture for each lane, and records the Xcode results, hashes, device identity and required case passes in `receipt.json`. A failed run preserves the available evidence.
 
-Both simulator lanes require each SSH fixture, host navigation and host catalog XCTest to pass exactly once. When the source includes the phone SSH key suite, both lanes also require its Keychain cases. The standalone fixture verifier checks the SSH fixture suites only.
+Both simulator lanes require one pass per named XCTest and Swift Testing case in the reviewed unit and UI targets. The summary totals must agree with the reported case list. The runner recognizes the project’s current one-suite-per-file layout and zero-argument test declarations. Extend source discovery when adding a different declaration layout. The standalone fixture verifier checks the SSH fixture suites.
