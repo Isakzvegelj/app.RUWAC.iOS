@@ -19,7 +19,7 @@ with open(sys.argv[1], 'xb', buffering=0) as receipt:
 """
 
 
-def check(binary, directory):
+def check(binary, directory, *, while_running=None):
     sock = directory / "engine.sock"
     command = [str(binary), "--socket", str(sock)]
     env = {"HOME": str(directory), "PATH": os.defpath, "LANG": "C.UTF-8", "TERM": "xterm"}
@@ -65,6 +65,8 @@ def check(binary, directory):
         if ack.get("queued") is not True:
             raise ValueError("Missing Enter acknowledgement")
         wait_for(lambda: receipt.read_bytes() == data + b"\r")
+        if while_running is not None:
+            while_running()
         current = request("job.query", pane)
         for key in ("session", "window", "pane", "pid", "started_ms", "foreground"):
             if not job[key] or job[key] != current[key]:

@@ -369,6 +369,25 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testFedoraMaintenanceReviewsTheInstalledRPMBeforeRunningItsUpdater() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fedora-updater-fixture",
+                                    executable: "ruwac")
+        try tapWhenReady(app.buttons["host-ruwac-packages"])
+        try signIn(app, password: fixture.password)
+        let review = app.buttons["Review Package Maintenance"]
+        try tapWhenReady(review)
+        let version = app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "0.6.2-1.fc44")).firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 8))
+        try tapWhenReady(app.alerts.buttons["Cancel"])
+        let receipt = app.staticTexts["Updated RUWAC to 0.6.3-1.fc44 (fixture)."]
+        XCTAssertFalse(receipt.exists)
+        try tapWhenReady(review)
+        try tapWhenReady(app.alerts.buttons["Maintain RUWAC Packages"])
+        XCTAssertTrue(receipt.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
     func testRemotePackageMaintenanceWaitsForExplicitApproval() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "package-fixture",
@@ -562,9 +581,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try tapWhenReady(app.buttons["Attach Image"])
         try tapWhenReady(app.buttons["Load Fixture Image"])
         try tapWhenReady(app.navigationBars["Attach Image"].buttons["Review Attachment"])
-        let use = app.buttons["Use PNG in Draft"]
-        for _ in 0..<2 where !use.isHittable { app.swipeUp() }
-        try tapWhenReady(use)
+        try tapWhenReady(app.navigationBars["Attach Image"].buttons["Use PNG in Draft"])
         XCTAssertTrue(output.label.contains("Image receipts 0"))
         try tapWhenReady(app.buttons["Send to terminal"])
         let approval = app.buttons["Attach PNG, Paste and Send Enter"]
@@ -602,9 +619,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try tapWhenReady(app.buttons["Load Fixture Image"])
         let enabled = NSPredicate(format: "exists == true AND enabled == true")
         try tapWhenReady(app.navigationBars["Attach Image"].buttons["Review Attachment"])
-        let use = app.buttons["Use PNG in Draft"]
-        for _ in 0..<2 where !use.isHittable { app.swipeUp() }
-        try tapWhenReady(use)
+        try tapWhenReady(app.navigationBars["Attach Image"].buttons["Use PNG in Draft"])
 
         let send = app.buttons["Send to terminal"]
         try tapWhenReady(send)

@@ -264,13 +264,14 @@ final class SavedSSHTransport: RuwacTransport {
     func applyReviewedPackages(_ review: PackageReview) async throws -> RemotePackageReceipt {
         guard HostTabIdentity(review.verifiedHost) == HostTabIdentity(host),
               review.operation != .inspect else { throw RemotePackageError.unsupportedHost }
-        return try await exchangePackages(review.operation, debian: review.debian, timeout: .seconds(420))
+        return try await exchangePackages(review.operation, debian: review.debian, fedora: review.fedora, timeout: .seconds(420))
     }
 
     private struct PackageRequest: Encodable {
         let id = UUID().uuidString.lowercased()
         let operation: String
         let debian: DebianPackageRelease?
+        let fedora: FedoraPackageReview?
     }
 
     private struct PackageResponse<T: Decodable>: Decodable {
@@ -280,7 +281,8 @@ final class SavedSSHTransport: RuwacTransport {
     }
 
     private func exchangePackages<T: Decodable>(_ operation: PackageReviewOperation,
-                                               debian: DebianPackageRelease? = nil, timeout: TimeAmount) async throws -> T {
+                                               debian: DebianPackageRelease? = nil,
+                                               fedora: FedoraPackageReview? = nil, timeout: TimeAmount) async throws -> T {
         try host.validate(requireUsername: true)
         guard !host.fingerprint.isEmpty, host.executable == SavedHost.defaultExecutable else {
             throw RemotePackageError.unsupportedHost
@@ -289,7 +291,7 @@ final class SavedSSHTransport: RuwacTransport {
             throw RemotePackageError.helperUnavailable
         }
         let source = try String(contentsOf: helper, encoding: .utf8)
-        let request = PackageRequest(operation: operation.rawValue, debian: debian)
+        let request = PackageRequest(operation: operation.rawValue, debian: debian, fedora: fedora)
         let input = try JSONEncoder().encode(request)
         let data = try await connection.run(input: input, command: "exec python3 -c " + shellQuote(source), timeout: timeout)
         guard data.count <= 16_384, let receipt = try? JSONDecoder().decode(PackageResponse<T>.self, from: data),

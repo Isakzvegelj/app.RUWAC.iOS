@@ -33,26 +33,10 @@ struct PaneImageComposer: View {
                 Text(verbatim: paneTitle)
                 Text(verbatim: pane.id).font(.caption.monospaced())
             }
-            if let image = approval?.image ?? selected {
-                Section("PNG Preview") {
-                    if let preview = UIImage(data: image.bytes) {
-                        Image(uiImage: preview)
-                            .resizable().scaledToFit()
-                            .frame(maxHeight: 280)
-                            .accessibilityLabel("PNG attachment preview")
-                    }
-                    Text("\(image.width) × \(image.height) pixels")
-                }
-            }
             if let approval {
                 Section("Confirm Attachment") {
                     LabeledContent("Provider", value: approval.agent.provider.title)
                     LabeledContent("Foreground process", value: String(approval.agent.foregroundPID))
-                    Button("Use PNG in Draft") {
-                        guard scenePhase == .active, selected?.id == approval.image.id else { return }
-                        useImage(approval)
-                        dismiss()
-                    }
                     Button("Cancel Review", role: .cancel) { self.approval = nil }
                 }
             } else {
@@ -77,6 +61,17 @@ struct PaneImageComposer: View {
                 }
                 .disabled(work != nil || importing != nil)
             }
+            if let image = approval?.image ?? selected {
+                Section("PNG Preview") {
+                    if let preview = UIImage(data: image.bytes) {
+                        Image(uiImage: preview)
+                            .resizable().scaledToFit()
+                            .frame(maxHeight: 280)
+                            .accessibilityLabel("PNG attachment preview")
+                    }
+                    Text("\(image.width) × \(image.height) pixels")
+                }
+            }
             if importing != nil { ProgressView("Preparing PNG…") }
             if work != nil { ProgressView("Checking Attachment…") }
             if let issue { Text(issue).foregroundStyle(.secondary) }
@@ -85,7 +80,15 @@ struct PaneImageComposer: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-            if let image = selected, approval == nil {
+            if let approval {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Use PNG in Draft") {
+                        guard scenePhase == .active, selected?.id == approval.image.id else { return }
+                        useImage(approval)
+                        dismiss()
+                    }
+                }
+            } else if let image = selected {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Review Attachment") { prepare(image) }
                         .disabled(work != nil || importing != nil)

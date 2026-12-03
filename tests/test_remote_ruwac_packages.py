@@ -65,6 +65,49 @@ class PackageContractTests(unittest.TestCase):
         self.assertTrue(any("ruwac-desktop" in argv and "upgrade" in argv for argv in requests))
 
 
+class FedoraUpdaterTests(unittest.TestCase):
+    def test_only_the_shared_rpm_owned_updater_is_offered(self):
+        def command(argv, timeout):
+            if argv[1] == '-qf':
+                return subprocess.CompletedProcess(argv, 0, b'ruwac', b'')
+            return subprocess.CompletedProcess(argv, 0, PACKAGES.COPR_REPO.encode(), b'')
+
+        with patch.object(PACKAGES, 'distribution_install', return_value=True), \
+                patch.object(PACKAGES, 'trusted_fedora_file', return_value=True), \
+                patch.object(PACKAGES, 'package_run', side_effect=command), \
+                patch.object(PACKAGES, 'installed_fedora_rpm', return_value='0.6.2-1.fc44') as rpm:
+            self.assertEqual(PACKAGES.inspect_fedora_updater(PACKAGES.FEDORA_BINARY),
+                             {'installed': '0.6.2-1.fc44'})
+            rpm.return_value = '0.6.1-1.fc44'
+            self.assertIsNone(PACKAGES.inspect_fedora_updater(PACKAGES.FEDORA_BINARY))
+            self.assertIsNone(PACKAGES.inspect_fedora_updater('/home/example/.local/bin/ruwac'))
+
+    def test_stale_review_and_failed_updater_never_fall_back_to_dnf(self):
+        review = {'installed': '0.6.2-1.fc44'}
+        with patch.object(PACKAGES, 'inspect_fedora_updater', return_value={'installed': '0.6.3-1.fc44'}), \
+                patch.object(PACKAGES.subprocess, 'run') as invoke:
+            with self.assertRaisesRegex(RuntimeError, 'update route changed'):
+                PACKAGES.run_reviewed_fedora_update(PACKAGES.FEDORA_BINARY, review)
+            invoke.assert_not_called()
+        with patch.object(PACKAGES, 'inspect_fedora_updater', return_value=review), \
+                patch.object(PACKAGES.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as invoke:
+            with self.assertRaisesRegex(RuntimeError, 'did not confirm completion'):
+                PACKAGES.run_reviewed_fedora_update(PACKAGES.FEDORA_BINARY, review)
+            invoke.assert_called_once()
+
+    def test_exact_manual_command_uses_fixed_environment_and_checks_version(self):
+        review = {'installed': '0.6.2-1.fc44'}
+        with patch.object(PACKAGES, 'inspect_fedora_updater', return_value=review), \
+                patch.object(PACKAGES.os, 'geteuid', return_value=1000), \
+                patch.object(PACKAGES, 'installed_fedora_rpm', return_value='0.6.3-1.fc44'), \
+                patch.object(PACKAGES.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as invoke:
+            receipt = PACKAGES.run_reviewed_fedora_update(PACKAGES.FEDORA_BINARY, review)
+        self.assertTrue(receipt['changed'])
+        self.assertIn('0.6.3-1.fc44', receipt['status'])
+        self.assertEqual(invoke.call_args.args[0], ['/usr/bin/sudo', '-n', '--', PACKAGES.FEDORA_UPDATER, '--manual'])
+        self.assertEqual(invoke.call_args.kwargs['env'], {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'})
+
+
 class DebianPackageContractTests(unittest.TestCase):
     def setUp(self):
         self.name = 'ruwac_0.6.1-1_amd64.deb'

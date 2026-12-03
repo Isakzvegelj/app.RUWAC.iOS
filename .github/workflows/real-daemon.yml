@@ -7,12 +7,16 @@ on:
         description: Verify the reviewed Debian package without rebuilding the Swift PTY fixture
         type: boolean
         default: false
+      fedora_only:
+        description: Verify the reviewed Fedora COPR updater on a disposable container
+        type: boolean
+        default: false
 permissions:
   contents: read
 
 jobs:
   paste-bytes:
-    if: github.event_name == 'pull_request' || !inputs.package_only
+    if: github.event_name == 'pull_request' || (!inputs.package_only && !inputs.fedora_only)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
@@ -65,4 +69,28 @@ jobs:
         run: |
           set -euo pipefail
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,RUNNER_ARCH,GH_PROMPT_DISABLED \
-            env "PATH=$PATH" python3 -B tests/check_debian_package.py
+            env "PATH=$PATH" python3 -B tests/check_reviewed_packages.py debian
+
+  reviewed-fedora:
+    if: github.event_name == 'workflow_dispatch' && inputs.fedora_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container:
+      image: registry.fedoraproject.org/fedora@sha256:d679bc1a27b03f6ef411f3dc3864ee5823c5ef4275a6992fe59e1d38e58547d3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare the disposable Fedora package account
+        run: |
+          set -euo pipefail
+          dnf -y install python3 sudo shadow-utils ca-certificates
+          useradd --create-home ruwac-package-test
+          printf '%s\n' 'ruwac-package-test ALL=(root) NOPASSWD: /usr/bin/dnf, /usr/libexec/ruwac/package-update --manual' > /etc/sudoers.d/ruwac-package-test
+          chmod 0440 /etc/sudoers.d/ruwac-package-test
+          visudo -c
+      - name: Verify the shared COPR package and running PTY
+        run: python3 -B tests/check_reviewed_packages.py fedora

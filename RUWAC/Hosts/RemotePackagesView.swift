@@ -42,14 +42,18 @@ struct RemotePackagesView: View {
                         if let release = checked.status.debian {
                             LabeledContent("Debian release", value: release.tag)
                             Text(checked.status.installed ? "Managed by Debian packages" : "RUWAC is missing")
+                        } else if let updater = checked.status.fedora {
+                            LabeledContent("Installed Fedora RPM", value: updater.installed)
+                            Text("Managed by the RUWAC package updater")
                         } else {
                             Text(checked.status.managed ? "Managed by Fedora packages" :
                                     (checked.status.installed ? "RUWAC is installed" : "RUWAC is missing"))
                         }
                         let operation: PackageReviewOperation = checked.status.installed ? .maintain : .install
                         Button(checked.status.installed ? "Review Package Maintenance" : "Review Installation") {
-                            reviewed = Pending(review: PackageReview(verifiedHost: host, operation: operation, debian: checked.status.debian),
-                                               connection: checked.connection)
+                            let review = PackageReview(verifiedHost: host, operation: operation,
+                                                       debian: checked.status.debian, fedora: checked.status.fedora)
+                            reviewed = Pending(review: review, connection: checked.connection)
                             confirming = true
                         }
                         .disabled(active != nil || recheckRequired)
@@ -82,6 +86,8 @@ struct RemotePackagesView: View {
         } message: { pending in
             if let release = pending.review.debian {
                 Text("On \(host.login), verify the published RUWAC \(release.tag) Debian package and authorize APT to install it. Existing terminals stay open.")
+            } else if let updater = pending.review.fedora {
+                Text("On \(host.login), check for an update to \(updater.installed) using the installed RUWAC package updater. Existing terminals stay open.")
             } else {
                 Text("On \(host.login), RUWAC uses the shared zvegelj/apps COPR and this account’s passwordless sudo policy. It keeps existing terminals running.")
             }

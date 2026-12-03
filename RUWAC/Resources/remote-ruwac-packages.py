@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,62 @@ LEGACY_COPR_PROJECT='zvegelj/ruwac'
 LEGACY_COPR_REPO='copr:copr.fedorainfracloud.org:zvegelj:ruwac'
 STRICT_COPR=['--repo='+COPR_REPO,'--setopt='+COPR_REPO+'.skip_if_unavailable=0']
 FEDORA_REPOS={'fedora','updates','rawhide'}
+FEDORA_BINARY = '/usr/bin/ruwac'
+FEDORA_UPDATER = '/usr/libexec/ruwac/package-update'
+FEDORA_RPM = re.compile(r'(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})-[0-9A-Za-z._+~]{1,80}')
+
+
+def trusted_fedora_file(name):
+    try:
+        info = os.lstat(name)
+        return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+    except OSError:
+        return False
+
+
+def installed_fedora_rpm():
+    result = package_run(['/usr/bin/rpm', '-q', '--qf', '%{VERSION}-%{RELEASE}', 'ruwac'], 12)
+    version = result.stdout.decode().strip() if result.returncode == 0 else ''
+    return version if FEDORA_RPM.fullmatch(version) else None
+
+
+def inspect_fedora_updater(existing):
+    if (existing != FEDORA_BINARY or not distribution_install()
+            or not all(trusted_fedora_file(path) for path in (FEDORA_BINARY, FEDORA_UPDATER))):
+        return None
+    version = installed_fedora_rpm()
+    release = FEDORA_RPM.fullmatch(version or '')
+    if not release or tuple(map(int, release.groups())) < (0, 6, 2):
+        return None
+    for path in (FEDORA_BINARY, FEDORA_UPDATER):
+        owner = package_run(['/usr/bin/rpm', '-qf', '--qf', '%{NAME}', path], 12)
+        if owner.returncode != 0 or owner.stdout != b'ruwac':
+            return None
+    repositories = package_run(['/usr/bin/dnf', '-q', 'repolist', '--enabled'], 30)
+    if repositories.returncode != 0:
+        return None
+    enabled = {line.split()[0] for line in repositories.stdout.decode().splitlines() if line.strip()}
+    if COPR_REPO not in enabled or LEGACY_COPR_REPO in enabled:
+        return None
+    return {'installed': version}
+
+
+def run_reviewed_fedora_update(existing, review):
+    if inspect_fedora_updater(existing) != review:
+        raise RuntimeError('The installed Fedora package or its update route changed. Review the current packages again.')
+    command = [FEDORA_UPDATER, '--manual']
+    if os.geteuid():
+        command = ['/usr/bin/sudo', '-n', '--'] + command
+    result = subprocess.run(command, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'}, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=360)
+    if result.returncode != 0:
+        raise RuntimeError('The Fedora updater did not confirm completion. Check the host packages before trying again.')
+    installed = installed_fedora_rpm()
+    if not installed:
+        raise RuntimeError('Could not confirm the installed Fedora package. Check the host before trying again.')
+    if installed == review['installed']:
+        return {'status': 'RUWAC packages are current.', 'changed': False}
+    return {'status': 'Updated RUWAC to ' + installed + '. Running terminals keep their engine.', 'changed': True}
 
 def distribution_install():
     try:
@@ -75,8 +132,6 @@ def copr_setup(existing):
         managed=distribution_install()
         legacy=LEGACY_COPR_REPO in enabled
         shared=COPR_REPO in enabled
-        if managed and shared and not legacy and package_run(['systemctl','is-enabled','--quiet','ruwac-package-update.timer'],15).returncode==0:
-            return {'status':'Automatic RUWAC package updates are enabled on this machine.','changed':False}
         if not shared:
             if package_run(['dnf','copr','--help'],20).returncode:
                 require_package_success(['sudo','-n','dnf','-y','install']+['--repo='+name for name in dependencies]+['dnf5-plugins'],
@@ -289,15 +344,24 @@ def debian_package_operation(operation, reviewed, current):
     return dict(status='Installed verified RUWAC Debian package ' + expected_version + '.', changed=True)
 
 
-def package_operation(operation, reviewed=None):
+def package_operation(operation, reviewed=None, fedora=None):
     current = default_binary()
+    if fedora is not None:
+        if operation != 'maintain' or not fedora_copr_supported():
+            raise RuntimeError('The host no longer supports the reviewed Fedora package operation.')
+        return run_reviewed_fedora_update(current, fedora)
     if debian_qualified():
         return debian_package_operation(operation, reviewed, current)
     if reviewed is not None:
         raise RuntimeError('The host no longer supports the reviewed Debian delivery.')
     if operation == "inspect":
         supported = fedora_copr_supported()
-        return dict(supported=supported, installed=current is not None, managed=distribution_install())
+        status = dict(supported=supported, installed=current is not None, managed=distribution_install())
+        if supported and status['managed']:
+            update = inspect_fedora_updater(current)
+            if update is not None:
+                status['fedora'] = update
+        return status
     if not fedora_copr_supported():
         raise RuntimeError("The shared Fedora COPR does not support this machine.")
     if operation == "install" and current:
@@ -315,7 +379,7 @@ def main():
     if len(wire) > 2048:
         raise ValueError("Request exceeds its size limit")
     request = json.loads(wire)
-    if not isinstance(request, dict) or set(request) not in ({"id", "operation"}, {"id", "operation", "debian"}) or str(UUID(request["id"])) != request["id"]:
+    if not isinstance(request, dict) or set(request) not in ({"id", "operation"}, {"id", "operation", "debian"}, {"id", "operation", "fedora"}) or str(UUID(request["id"])) != request["id"]:
         raise ValueError("Invalid package request")
     operation = request["operation"]
     if operation not in {"inspect", "install", "maintain"}:
@@ -327,9 +391,14 @@ def main():
                 or not RELEASE_TAG.fullmatch(reviewed["tag"]) or not COMMIT.fullmatch(reviewed["commit"])
                 or not DIGEST.fullmatch(reviewed["digest"])):
             raise ValueError("Invalid Debian review")
+    fedora = request.get("fedora")
+    if "fedora" in request:
+        if (operation != "maintain" or not isinstance(fedora, dict) or set(fedora) != {"installed"}
+                or not isinstance(fedora["installed"], str) or not FEDORA_RPM.fullmatch(fedora["installed"])):
+            raise ValueError("Invalid Fedora review")
     response = dict(id=request["id"])
     try:
-        response["result"] = package_operation(operation, reviewed)
+        response["result"] = package_operation(operation, reviewed, fedora)
     except RuntimeError as error:
         response["issue"] = str(error)
     except (OSError, ValueError, subprocess.TimeoutExpired):

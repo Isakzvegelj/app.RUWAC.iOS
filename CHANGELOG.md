@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.2.17i9 - 2026-12-03 - ios
+- Review the installed RUWAC updater before maintenance on supported Fedora hosts. Keep running terminals on their existing engine.
+- Keep PNG approval visible while reviewing the selected agent and the image preview.
+
 ## v0.2.17i8 - 2026-12-03 - ios
 - Tap recognized Codex and Claude choices directly in inline and fullscreen output. Review the selected row before sending Enter.
 
