@@ -37,6 +37,42 @@ final class HostNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalPalettePersistsInInlineAndFullscreenOutput() {
+        let app = XCUIApplication()
+        app.launch()
+        func choosePalette(_ identifier: String) {
+            let support = app.buttons["About and Support"]
+            XCTAssertTrue(support.waitForExistence(timeout: 8))
+            support.tap()
+            let palette = app.buttons["support-terminal-palette"]
+            XCTAssertTrue(palette.waitForExistence(timeout: 8))
+            palette.tap()
+            let choice = app.buttons["terminal-palette-" + identifier]
+            XCTAssertTrue(choice.waitForExistence(timeout: 8))
+            choice.tap()
+            XCTAssertTrue(choice.isSelected)
+        }
+        choosePalette("paper")
+        app.terminate()
+        app.launch()
+        open("Workbench", in: app)
+        open("Workshop", in: app)
+        open("Pane 1", in: app)
+        let inline = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(inline.waitForExistence(timeout: 8))
+        XCTAssertEqual(inline.value as? String, "Paper")
+        let original = inline.label
+        app.buttons["Fullscreen terminal"].tap()
+        let fullscreen = app.staticTexts["fullscreen-snapshot-output"]
+        XCTAssertTrue(fullscreen.waitForExistence(timeout: 8))
+        XCTAssertEqual(fullscreen.label, original)
+        XCTAssertEqual(fullscreen.value as? String, "Paper")
+        app.terminate()
+        app.launch()
+        choosePalette("system")
+    }
+
+    @MainActor
     func testHostOpensAReadOnlySnapshotAndEndedHistory() {
         let app = XCUIApplication()
         app.launch()

@@ -167,7 +167,7 @@ class Fixture(paramiko.ServerInterface):
         if separator and not re.fullmatch(r"[a-fA-F0-9]{32}", run_id):
             self.audit("password", username=username, accepted=False)
             return paramiko.AUTH_FAILED
-        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch", "shell-window", "package-fixture", "debian-package-fixture", "fedora-updater-fixture"} | INTERACTIVE | IMAGE_USERS | DAEMON_START_USERS | FIRST_SESSION_USERS
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "picker-read-fault", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch", "shell-window", "package-fixture", "debian-package-fixture", "fedora-updater-fixture"} | INTERACTIVE | IMAGE_USERS | DAEMON_START_USERS | FIRST_SESSION_USERS
         if username == PHONE_KEY_ACCOUNT:
             allowed = self.key_home is not None
         if username == "live-paste":
@@ -233,6 +233,7 @@ class Terminal:
     def __init__(self):
         self.images = {}
         self.picker_receipt = None
+        self.rejected_picker_capture = False
         self.daemon_started = False
         self.first_session_visible = False
         self.highlighted_choice = 1
@@ -407,7 +408,15 @@ def discovery_reply(query, username, audit, terminal, threads=None):
                   "pid": 503, "started_ms": 1234, "phase": "running", "pane_ended": False,
                   "foreground": {"pid": 503, "command": "bash"}}
         return {"version": 0, "id": query["id"], "result": result}, 0
-    if username in {"picker-ui", "preferred-terminal-ui"} and operation is None:
+    if username in {"picker-ui", "picker-read-fault", "preferred-terminal-ui"} and operation is None:
+        if username == "picker-read-fault" and method == "pane.capture" and params.get("pane") == "pane_" + "8" * 32:
+            with terminal.lock:
+                reject = not terminal.rejected_picker_capture
+                terminal.rejected_picker_capture = True
+            if reject:
+                audit("pane_capture_rejected", username=username, pane=params["pane"])
+                return {"version": 0, "id": query["id"],
+                        "error": {"code": "STALE_ID", "message": "The reviewed pane is temporarily unavailable."}}, 1
         result = picker_reply(method, params)
         if result is not None:
             audit("request", method=method, session=params.get("session"), pane=params.get("pane"), username=username)

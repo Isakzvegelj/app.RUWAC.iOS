@@ -52,9 +52,16 @@ struct SupportView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var copied = false
+    private var incidents: [SupportIncident] { SupportIncidents.shared.recent }
+    @AppStorage(TerminalAppearance.preferenceKey) private var appearance = TerminalAppearance.system
 
     var body: some View {
-        let diagnostics = details.diagnostics(savedHosts: savedHosts, openTabs: openTabs, retainedConnections: retainedConnections)
+        let summary = details.diagnostics(savedHosts: savedHosts, openTabs: openTabs, retainedConnections: retainedConnections)
+        let reports = incidents.map {
+            "\($0.kind.rawValue) · \($0.reportDate.ISO8601Format()) · App \($0.applicationVersion)"
+        }
+        let reportText = reports.isEmpty ? "No local system reports." : reports.joined(separator: "\n")
+        let diagnostics = summary + "\n\nRecent system reports\n" + reportText
         NavigationStack {
             Form {
                 Section("About") {
@@ -65,7 +72,18 @@ struct SupportView: View {
                         Link("Release Notes", destination: releases)
                     }
                 }
+                Section("Appearance") {
+                    NavigationLink {
+                        TerminalAppearancePicker()
+                    } label: {
+                        LabeledContent("Terminal Palette", value: appearance.title)
+                    }
+                    .accessibilityIdentifier("support-terminal-palette")
+                }
                 Section("Diagnostics") {
+                    NavigationLink("Report a Problem") {
+                        FeedbackView(diagnostics: diagnostics)
+                    }
                     Text(verbatim: diagnostics)
                         .font(.footnote.monospaced())
                         .textSelection(.enabled)
@@ -74,9 +92,6 @@ struct SupportView: View {
                         UIPasteboard.general.setItems([["public.utf8-plain-text": diagnostics]],
                                                      options: [.localOnly: true])
                         copied = true
-                    }
-                    NavigationLink("Report a Problem") {
-                        FeedbackView(diagnostics: diagnostics)
                     }
                 }
             }

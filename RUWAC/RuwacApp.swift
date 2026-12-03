@@ -3,10 +3,14 @@ import SwiftUI
 @main
 struct RuwacApp: App {
     @State private var catalog = HostCatalog(file: HostCatalog.applicationFile)
+    @AppStorage(TerminalAppearance.preferenceKey) private var appearance = TerminalAppearance.system
 
     var body: some Scene {
         WindowGroup {
             HostsView(catalog: catalog)
+                .task { SupportIncidents.shared.start() }
+                .tint(appearance.accent)
+                .preferredColorScheme(appearance.colorScheme)
         }
     }
 }
@@ -317,6 +321,7 @@ struct SnapshotPresentation<FullscreenActions: View, Footer: View>: View {
 }
 
 private struct SnapshotOutputView: View {
+    @AppStorage(TerminalAppearance.preferenceKey) private var appearance = TerminalAppearance.system
     let output: TerminalOutput
     let colors: Bool
     let identifier: String
@@ -334,6 +339,7 @@ private struct SnapshotOutputView: View {
                 ScrollView([.vertical, .horizontal]) {
                     VStack(alignment: .leading, spacing: 0) {
                         outputContent
+                            .foregroundStyle(appearance.foreground)
                             .font(.system(.body, design: .monospaced))
                             .fixedSize(horizontal: true, vertical: false)
                             .padding()
@@ -352,13 +358,13 @@ private struct SnapshotOutputView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(uiColor: .systemBackground))
+            .background(appearance.background)
         }
     }
 
     private var rendered: AttributedString {
         colors
-            ? output.attributedText(foreground: Color(uiColor: .label), background: Color(uiColor: .systemBackground))
+            ? output.attributedText(foreground: appearance.foreground, background: appearance.background)
             : AttributedString(output.plainText)
     }
 
@@ -367,6 +373,7 @@ private struct SnapshotOutputView: View {
             Text(rendered)
                 .textSelection(.enabled)
                 .accessibilityLabel(Text(verbatim: output.plainText))
+                .accessibilityValue(Text(verbatim: appearance.title))
                 .accessibilityIdentifier(identifier)
         } else {
             let options = Dictionary(uniqueKeysWithValues: pickerOptions.map { ($0.line, $0) })

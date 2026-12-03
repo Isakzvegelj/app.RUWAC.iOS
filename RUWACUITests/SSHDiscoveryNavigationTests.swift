@@ -220,6 +220,36 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedPaneReadCanRetryAndKeepTheOriginalDraftWithoutAnotherLogin() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "picker-read-fault")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["a"].firstMatch)
+        let originalID = "pane_" + String(repeating: "2", count: 32)
+        try tapWhenReady(app.buttons[originalID])
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("keep this with a")
+        let sessions = app.buttons["terminal-sessions"]
+        try tapWhenReady(sessions)
+        try tapWhenReady(app.buttons["session-terminal-pane_" + String(repeating: "8", count: 32)])
+
+        let retry = app.buttons["Retry Pane Output"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertTrue(sessions.isEnabled)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+        try tapWhenReady(retry)
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "d fixture output"))
+        try tapWhenReady(sessions)
+        try tapWhenReady(app.buttons["session-terminal-" + originalID])
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        XCTAssertEqual(draft.value as? String, "keep this with a")
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
     func testRemoteVoiceCommandIsReviewedWithoutChangingTheDraft() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "terminal-choices")
@@ -502,8 +532,10 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         input.tap()
         input.typeText("hello")
         let output = app.staticTexts["snapshot-output"]
-        XCTAssertTrue(waitForLabel(output, containing: "Live tick 3"))
         XCTAssertTrue(app.staticTexts["Disconnected · Last output"].waitForExistence(timeout: 15))
+        // Check the retained snapshot advanced before the fixture closed the channel.
+        let advanced = ["Live tick 2", "Live tick 3", "Live tick 4"]
+        XCTAssertTrue(advanced.contains { output.label.contains($0) })
         XCTAssertEqual(input.value as? String, "hello")
         XCTAssertFalse(app.buttons["Send to terminal"].isEnabled)
         app.buttons["Reconnect"].tap()

@@ -6,6 +6,7 @@ final class SavedPaneMemory {
     var observedHost: SavedHost?
     var dashboardSelection: DashboardJob?
     var snapshot: PaneSnapshot?
+    var readFailure: String?
     var identity: TerminalJob?
     var draft = ""
     var selectedImage: PanePNG?
@@ -173,12 +174,16 @@ private struct SavedTerminalPaneView: View {
         !confirming && !reviewingImageSend && !passwordPrompt && !showingKeys && tabActive && scenePhase == .active
     }
 
+    private var refreshTask: Refresh {
+        Refresh(revision: revision, foreground: tabActive && scenePhase == .active)
+    }
+
     private var canPickSession: Bool { transport != nil && canChangeConnection }
 
     private var canChooseWindow: Bool { canPickSession && memory.observedHost?.socket.isEmpty == false }
 
     private var inputEnabled: Bool {
-        transport != nil && job?.acceptsInput == true && failure == nil &&
+        transport != nil && job?.acceptsInput == true && failure == nil && memory.readFailure == nil &&
         memory.snapshot?.ended == false && memory.deliveryNotice == nil && pending == nil && windowRequest == nil && tabActive && scenePhase == .active &&
         transcriptReview == nil && dictation.phase == .idle && dictation.transcript.isEmpty
     }
@@ -217,8 +222,9 @@ private struct SavedTerminalPaneView: View {
             if let current = access.current(for: host) { connect(current) }
             else if !access.requiresManualReconnect { reconnect() }
         }
-        .task(id: Refresh(revision: revision, foreground: tabActive && scenePhase == .active)) {
-            guard tabActive, scenePhase == .active, let transport else { return }
+        .task(id: refreshTask) { [refreshTask] in
+            guard refreshTask == self.refreshTask, refreshTask.foreground,
+                  memory.readFailure == nil, let transport else { return }
             await observe(using: transport)
         }
         .task(id: pending?.id) {
@@ -322,15 +328,23 @@ private struct SavedTerminalPaneView: View {
         ZStack {
             if let snapshot = memory.snapshot {
                 snapshotView(snapshot)
-            } else if transport != nil {
+            } else if transport != nil && memory.readFailure == nil {
                 ProgressView("Loading Pane Output…")
             } else {
                 ContentUnavailableView {
                     Label("Pane Output", systemImage: "terminal")
                 } description: {
-                    if let failure { Text(failure) }
+                    if let message = failure ?? memory.readFailure { Text(message) }
                 } actions: {
-                    Button(failure == nil ? "Load Pane Output" : "Reconnect", action: reconnect)
+                    if transport != nil {
+                        Button("Retry Pane Output", action: refresh)
+                            .disabled(!canChangeConnection)
+                        Button("Sessions") { showSessions() }
+                            .disabled(!canPickSession)
+                            .accessibilityIdentifier("terminal-sessions")
+                    } else {
+                        Button(failure == nil ? "Load Pane Output" : "Reconnect", action: reconnect)
+                    }
                 }
             }
         }
@@ -343,7 +357,8 @@ private struct SavedTerminalPaneView: View {
                              refresh: refresh, statusOverride: outputStatus, canFollow: true,
                              canRefreshFullscreen: transport != nil, openSessions: openSessionsAction,
                              disconnectSSH: disconnectAction, onDismissFullscreen: finishFullscreenNavigation,
-                             readingPaused: showingThreads || confirmingWindow, pickerOptions: options,
+                             readingPaused: showingThreads || showingSessions || showingWindows || confirmingWindow,
+                             pickerOptions: options,
                              pickerEnabled: inputEnabled, choosePickerOption: { choice in
                                  reviewPickerChoice(choice, options: options, snapshot: snapshot)
                              }) { perform in
@@ -528,6 +543,7 @@ private struct SavedTerminalPaneView: View {
 
     private var outputStatus: LocalizedStringKey {
         if transport == nil { return "Disconnected · Last output" }
+        if memory.readFailure != nil { return "Refresh failed · Last output" }
         if job?.acceptsInput == true { return memory.live ? "Live output · Connected" : "Auto-refresh paused · Connected" }
         return "Live snapshot · Read-only"
     }
@@ -673,8 +689,8 @@ private struct SavedTerminalPaneView: View {
 
     private func controls(inFullscreen: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let failure {
-                Text(failure).font(.footnote).foregroundStyle(.secondary)
+            if let issue = failure ?? memory.readFailure {
+                Text(issue).font(.footnote).foregroundStyle(.secondary)
             }
             if let deliveryNotice = memory.deliveryNotice {
                 Text(deliveryNotice).font(.footnote)
@@ -907,6 +923,7 @@ private struct SavedTerminalPaneView: View {
     private func reconnect() {
         guard canChangeConnection else { return }
         suspendDictation()
+        memory.readFailure = nil
         if let saved = SavedHostPassword.connection(for: host) {
             connect(saved)
         } else if host.auth == .password {
@@ -1008,7 +1025,12 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func refresh() {
-        if transport == nil { reconnect() } else { revision += 1 }
+        guard transport != nil else {
+            reconnect()
+            return
+        }
+        memory.readFailure = nil
+        revision += 1
     }
 
     private func observe(using active: SavedSSHTransport) async {
@@ -1026,6 +1048,7 @@ private struct SavedTerminalPaneView: View {
             let first = try await client.snapshot(of: terminal.pane, format: .ansi)
             try Task.checkCancellation()
             guard transport === active else { return }
+            failure = nil
             guard !first.ended, !terminal.pane.ended else {
                 suspendDictation()
                 memory.snapshot = first
@@ -1086,6 +1109,12 @@ private struct SavedTerminalPaneView: View {
                     return
                 }
             }
+        } catch let error as RPCError where error.code == "STALE_ID" {
+            guard !Task.isCancelled, transport === active else { return }
+            suspendDictation()
+            memory.readFailure = error.localizedDescription
+            job = nil
+            checkedOutputAvailable = false
         } catch {
             if !Task.isCancelled, transport === active { disconnect(error) }
         }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.2.17i11 - 2026-12-03 - ios
+- Review recent local iOS crash and hang summaries before copying diagnostics or sharing feedback. On supported iOS versions the summary also covers memory-pressure reports.
+- Retry a pane read or choose a different session when the SSH connection is still available. Keep drafts and disable terminal input until the target is verified again.
+- Choose from the six RUWAC terminal palettes or follow the device appearance.
+
 ## v0.2.17i10 - 2026-12-03 - ios
 - Name and copy the phone SSH public key while preserving existing machine authorization.
 

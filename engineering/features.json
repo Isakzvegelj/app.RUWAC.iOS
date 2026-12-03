@@ -58,5 +58,20 @@
     "behavior": "Review the remote voice command and preserve the typed draft on cancellation",
     "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
     "method": "testRemoteVoiceCommandIsReviewedWithoutChangingTheDraft"
+  },
+  "IOS-OUTPUT-002": {
+    "behavior": "Recover a stale pane read or choose a session without reauthenticating or losing the original draft",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testFailedPaneReadCanRetryAndKeepTheOriginalDraftWithoutAnotherLogin"
+  },
+  "IOS-OUTPUT-003": {
+    "behavior": "Preserve the selected terminal palette across app launches and presentation changes",
+    "test": "RUWACUITests/HostNavigationTests.swift",
+    "method": "testTerminalPalettePersistsInInlineAndFullscreenOutput"
+  },
+  "IOS-SUPPORT-001": {
+    "behavior": "Persist a bounded and deduplicated local history of sanitized diagnostic summaries",
+    "test": "RUWACTests/SupportIncidentsTests.swift",
+    "method": "testStoresOnlyRecentUniqueSanitizedSystemReports"
   }
 }
