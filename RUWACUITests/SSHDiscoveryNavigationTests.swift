@@ -480,6 +480,27 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testPerUserSourceBuildReviewsTheExactCommitAndRequiresApproval() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "user-source-fixture",
+                                    executable: "ruwac")
+        try tapWhenReady(app.buttons["host-ruwac-packages"])
+        try signIn(app, password: fixture.password)
+        let check = app.buttons["Check Per-User Install"]
+        try tapWhenReady(check)
+        let alert = app.alerts.firstMatch
+        let hostBuild = alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "build RUWAC v0.6.3")).firstMatch
+        XCTAssertTrue(hostBuild.waitForExistence(timeout: 12))
+        XCTAssertTrue(hostBuild.label.contains(String(repeating: "3", count: 40)))
+        try tapWhenReady(alert.buttons["Cancel"])
+        let receipt = app.staticTexts["Installed verified per-user RUWAC 0.6.3 (fixture)."]
+        XCTAssertFalse(receipt.exists)
+        try tapWhenReady(check)
+        try tapWhenReady(alert.buttons["Build and Install for This Account"])
+        XCTAssertTrue(receipt.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
     func testRemotePackageMaintenanceWaitsForExplicitApproval() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "package-fixture",

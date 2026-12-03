@@ -119,7 +119,7 @@ PACKAGE_COMMAND = (b"exec python3 -c '" + PACKAGE_HELPER.read_bytes().replace(b"
 
 
 DASHBOARD_USERS = {"dashboard-live", "dashboard-tabs", "dashboard-replaced", "dashboard-reconnect"}
-PACKAGE_USERS = {"package-fixture", "debian-package-fixture", "fedora-updater-fixture", "user-package-fixture"}
+PACKAGE_USERS = {"package-fixture", "debian-package-fixture", "fedora-updater-fixture", "user-package-fixture", "user-source-fixture"}
 INTERACTIVE.update(DASHBOARD_USERS)
 
 
@@ -575,8 +575,12 @@ def serve_channel(channel, fixture, audit):
                 package = json.loads(body)
                 assert str(uuid.UUID(package["id"])) == package["id"]
                 operation = package["operation"]
-                if fixture.username == "user-package-fixture":
-                    approved = {"tag": "v0.6.3", "commit": "3" * 40, "digest": "4" * 64, "installed": None, "desktop": False}
+                if fixture.username in {"user-package-fixture", "user-source-fixture"}:
+                    approved = {"tag": "v0.6.3", "commit": "3" * 40, "installed": None, "desktop": False}
+                    if fixture.username == "user-package-fixture":
+                        approved["digest"] = "4" * 64
+                    else:
+                        approved["delivery"] = "source-build"
                     if operation == "inspect":
                         assert set(package) == {"id", "operation"}
                         result = {"supported": True, "installed": False, "managed": False, "per_user_available": True}

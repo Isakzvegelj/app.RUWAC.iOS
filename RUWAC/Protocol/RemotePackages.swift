@@ -16,24 +16,32 @@ struct RemotePackageStatus: Decodable, Sendable {
     }
 }
 
+enum UserPackageDelivery: String, Codable, Sendable {
+    case sourceBuild = "source-build"
+}
+
 struct UserPackageReview: Codable, Sendable {
     let tag: String
     let commit: String
-    let digest: String
+    let digest: String?
     let installed: String?
     let desktop: Bool
+    let delivery: UserPackageDelivery?
+
+    var buildsFromSource: Bool { delivery == .sourceBuild }
 
     enum CodingKeys: String, CodingKey {
-        case tag, commit, digest, installed, desktop
+        case tag, commit, digest, installed, desktop, delivery
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(tag, forKey: .tag)
         try container.encode(commit, forKey: .commit)
-        try container.encode(digest, forKey: .digest)
+        try container.encodeIfPresent(digest, forKey: .digest)
         try container.encode(installed, forKey: .installed)
         try container.encode(desktop, forKey: .desktop)
+        try container.encodeIfPresent(delivery, forKey: .delivery)
     }
 }
 

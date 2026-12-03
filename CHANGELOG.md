@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i14 - 2026-12-03 - ios
+- Review and build the exact Fedora 44 source release on a compatible x86-64 or ARM64 host when the signed bundle route is unavailable. Reuse the official non-root installer and keep running terminals open.
+
 ## v0.2.17i13 - 2026-12-03 - ios
 - Review and install the signed Fedora 44 per-user bundle over pinned SSH without sudo. Keep an existing desktop installation and running terminal engines.
 

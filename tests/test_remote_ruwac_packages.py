@@ -222,7 +222,7 @@ class PerUserPackageTests(unittest.TestCase):
         self.assets = {self.name: ('package', 1, 'b' * 64), self.name + '.sigstore.json': ('attestation', 1, 'c' * 64)}
 
     def test_per_user_review_is_read_only_and_refuses_a_replaced_release(self):
-        with patch.object(PACKAGES, 'user_package_eligible', return_value=True), \
+        with patch.object(PACKAGES, 'user_package_delivery', return_value='testing-bundle'), \
                 patch.object(PACKAGES, 'installed_user_package', return_value=(None, False)), \
                 patch.object(PACKAGES, 'per_user_release', return_value=(self.review, self.name, self.assets)), \
                 patch.object(PACKAGES, 'download_release_asset') as download:
@@ -236,7 +236,7 @@ class PerUserPackageTests(unittest.TestCase):
     def test_approval_uses_exact_attestation_without_sudo_and_retains_desktop(self):
         selected = str(self.prefix / 'bin/ruwac')
         review = dict(self.review, installed='0.6.2', desktop=True)
-        with patch.object(PACKAGES, 'user_package_eligible', return_value=True), \
+        with patch.object(PACKAGES, 'user_package_delivery', return_value='testing-bundle'), \
                 patch.object(PACKAGES, 'installed_user_package',
                              side_effect=[('0.6.2', True), ('0.6.2', True), ('0.6.3', True)]), \
                 patch.object(PACKAGES, 'per_user_release', return_value=(review, self.name, self.assets)), \
@@ -257,7 +257,7 @@ class PerUserPackageTests(unittest.TestCase):
     def test_current_user_release_checks_the_exact_commit_without_reinstalling(self):
         selected = str(self.prefix / 'bin/ruwac')
         review = dict(self.review, installed='0.6.3')
-        with patch.object(PACKAGES, 'user_package_eligible', return_value=True), \
+        with patch.object(PACKAGES, 'user_package_delivery', return_value='testing-bundle'), \
                 patch.object(PACKAGES, 'installed_user_package', return_value=('0.6.3', False)) as installed, \
                 patch.object(PACKAGES, 'per_user_release', return_value=(review, self.name, self.assets)), \
                 patch.object(PACKAGES, 'download_release_asset') as download:
@@ -268,6 +268,58 @@ class PerUserPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Receipt commit changed'):
                 PACKAGES.per_user_operation('maintain', review, selected, self.prefix)
             download.assert_not_called()
+
+    def test_source_approval_cannot_switch_to_the_bundle_or_another_commit(self):
+        review = dict(self.review, delivery='source-build')
+        review.pop('digest')
+        with patch.object(PACKAGES, 'user_package_delivery', return_value='source-build'), \
+                patch.object(PACKAGES, 'installed_user_package', return_value=(None, False)), \
+                patch.object(PACKAGES, 'per_user_release', return_value=(review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'build_user_source') as build:
+            self.assertEqual(PACKAGES.per_user_operation('inspect-user', None, None, self.prefix)['user'], review)
+            for approved in (self.review, dict(review, commit='f' * 40)):
+                with self.assertRaisesRegex(RuntimeError, 'changed'):
+                    PACKAGES.per_user_operation('install', approved, None, self.prefix)
+            build.assert_not_called()
+
+    def test_source_checkout_refuses_a_moved_ref_before_running_cargo(self):
+        review = dict(self.review, delivery='source-build')
+        with tempfile.TemporaryDirectory() as scratch, \
+                patch.dict(PACKAGES.os.environ, {'GIT_CONFIG_COUNT': '1', 'GIT_ASKPASS': 'unexpected',
+                                                     'CARGO_HOME': 'unexpected', 'RUSTFLAGS': 'unexpected'}), \
+                patch.object(PACKAGES, 'run_source_build') as build, \
+                patch.object(PACKAGES, 'require_package_success', return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=b'b' * 40 + b'\n')) as git:
+            with self.assertRaisesRegex(RuntimeError, 'tag changed'):
+                PACKAGES.build_user_source(Path(scratch), review)
+            build.assert_not_called()
+            self.assertEqual(git.call_args_list[1].args[0][-2:],
+                             ['https://github.com/w3fans/RUWAC.git', 'refs/tags/v0.6.3'])
+            env = git.call_args.kwargs['env']
+            self.assertFalse({'GIT_CONFIG_COUNT', 'GIT_ASKPASS', 'RUSTFLAGS'} & env.keys())
+            self.assertEqual(env['CARGO_HOME'], str(Path(scratch) / 'cargo'))
+
+    def test_source_install_uses_the_locked_checkout_and_official_installer(self):
+        review = dict(self.review, delivery='source-build')
+        review.pop('digest')
+        selected = str(self.prefix / 'bin/ruwac')
+        with tempfile.TemporaryDirectory() as cache, \
+                patch.object(PACKAGES, 'user_package_delivery', return_value='source-build'), \
+                patch.object(PACKAGES, 'installed_user_package',
+                             side_effect=[(None, False), (None, False), ('0.6.3', False)]) as installed, \
+                patch.object(PACKAGES, 'per_user_release', return_value=(review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'user_update_lock', return_value=nullcontext(Path(cache))), \
+                patch.object(PACKAGES, 'default_binary', side_effect=[None, selected]), \
+                patch.object(PACKAGES, 'build_user_source', return_value=(Path('/fixture/source'), Path('/fixture/target'), {})) as build, \
+                patch.object(PACKAGES, 'require_package_success') as installer, \
+                patch.object(PACKAGES, 'download_release_asset') as download:
+            result = PACKAGES.per_user_operation('install', review, None, self.prefix)
+            self.assertEqual(build.call_args.args[0].parent, Path(cache))
+        self.assertTrue(result['changed'])
+        download.assert_not_called()
+        self.assertEqual(installer.call_args.args[0][1:], ['/fixture/source/scripts/install-user.py', '--build-root',
+                         '/fixture/source', '--prefix', str(self.prefix), '--target-dir', '/fixture/target'])
+        installed.assert_called_with(self.prefix, selected, review['commit'])
 
     def test_user_route_checks_an_owned_receipt_and_does_not_follow_redirected_paths(self):
         with tempfile.TemporaryDirectory() as scratch:

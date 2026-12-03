@@ -83,5 +83,10 @@
     "behavior": "Verify the exact signed Fedora per-user bundle before authorizing a non-root installation",
     "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
     "method": "testPerUserBundleUsesOnlyTheApprovedReleaseAfterCancellation"
+  },
+  "IOS-PACKAGE-003": {
+    "behavior": "Review an exact Fedora source build and require fresh approval before installing it for the SSH account",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testPerUserSourceBuildReviewsTheExactCommitAndRequiresApproval"
   }
 }

@@ -96,7 +96,13 @@ struct RemotePackagesView: View {
                     .disabled(active != nil || userCheck != nil)
                 }
                 if userCheck != nil { ProgressView("Checking the Per-User Release…") }
-                if active != nil { ProgressView("Running Approved Package Operation…") }
+                if let active {
+                    if active.review.user?.buildsFromSource == true {
+                        ProgressView("Building Reviewed RUWAC Source on the Host…")
+                    } else {
+                        ProgressView("Running Approved Package Operation…")
+                    }
+                }
                 if let receipt { Text(verbatim: receipt.status) }
                 if let issue { Text(verbatim: issue).foregroundStyle(.secondary) }
             }
@@ -114,7 +120,11 @@ struct RemotePackagesView: View {
         } message: { pending in
             if let release = pending.review.user {
                 let current = release.installed.map { "Installed \($0)." } ?? "No existing per-user installation."
-                Text("On \(host.login), install the signed Fedora testing bundle \(release.tag) for this account. \(current) Running terminals keep their engine.\n\nCommit \(release.commit)\nSHA-256 \(release.digest)")
+                if let digest = release.digest {
+                    Text("On \(host.login), install the signed Fedora testing bundle \(release.tag) for this account. \(current) Running terminals keep their engine.\n\nCommit \(release.commit)\nSHA-256 \(digest)")
+                } else {
+                    Text("On \(host.login), build RUWAC \(release.tag) from the reviewed source commit and install it for this account. \(current) This can take several minutes. Running terminals keep their engine.\n\nCommit \(release.commit)")
+                }
             } else if let release = pending.review.debian {
                 Text("On \(host.login), verify the published RUWAC \(release.tag) Debian package and authorize APT to install it. Existing terminals stay open.")
             } else if let updater = pending.review.fedora {
@@ -129,7 +139,8 @@ struct RemotePackagesView: View {
             do {
                 let status = try await check.connection.inspectPerUserPackages()
                 guard !Task.isCancelled, userCheck?.id == check.id, scenePhase == .active else { return }
-                guard let release = status.user, status.supported else { throw RemotePackageError.unconfirmed }
+                guard let release = status.user, status.supported,
+                      release.buildsFromSource == (release.digest == nil) else { throw RemotePackageError.unconfirmed }
                 let operation: PackageReviewOperation = status.installed ? .maintain : .install
                 reviewed = Pending(review: PackageReview(verifiedHost: host, operation: operation, user: release),
                                    connection: check.connection)
@@ -164,6 +175,9 @@ struct RemotePackagesView: View {
     }
 
     private func approvalTitle(_ review: PackageReview) -> LocalizedStringKey {
+        if review.user?.buildsFromSource == true {
+            return review.operation == .install ? "Build and Install for This Account" : "Build and Update for This Account"
+        }
         if review.user != nil {
             return review.operation == .install ? "Install RUWAC for This Account" : "Update RUWAC for This Account"
         }

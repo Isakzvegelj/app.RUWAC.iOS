@@ -277,8 +277,9 @@ final class SavedSSHTransport: RuwacTransport {
     func applyReviewedPackages(_ review: PackageReview) async throws -> RemotePackageReceipt {
         guard HostTabIdentity(review.verifiedHost) == HostTabIdentity(host),
               review.operation == .install || review.operation == .maintain else { throw RemotePackageError.unsupportedHost }
+        let timeout = review.user?.buildsFromSource == true ? TimeAmount.seconds(2_250) : .seconds(420)
         return try await exchangePackages(review.operation, debian: review.debian, fedora: review.fedora,
-                                          user: review.user, timeout: .seconds(420))
+                                          user: review.user, timeout: timeout)
     }
 
     private struct PackageRequest: Encodable {
