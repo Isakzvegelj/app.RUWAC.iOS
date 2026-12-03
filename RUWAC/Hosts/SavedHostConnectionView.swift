@@ -2,9 +2,33 @@ import NIOSSH
 import SwiftUI
 
 struct SavedHostConnectionView: View {
+    private enum ConnectionAction {
+        case discover, openAvailable, start(SavedHost), prepareFirstSession, createFirstSession(SavedHost)
+
+        var reviewedRoute: SavedHost? {
+            switch self {
+            case .start(let route), .createFirstSession(let route): route
+            default: nil
+            }
+        }
+    }
+
     private struct Request: Identifiable {
         let id = UUID()
         let transport: SavedSSHTransport?
+        var action = ConnectionAction.discover
+    }
+
+    private struct OpenTerminal: Hashable {
+        let route: SavedHost
+        let session: RuwacSession
+        let selection: TerminalSelection
+    }
+
+    private struct DaemonStartReview: Identifiable {
+        let id = UUID()
+        let transport: SavedSSHTransport
+        let route: SavedHost
     }
 
     private struct Enrollment: Identifiable {
@@ -36,6 +60,12 @@ struct SavedHostConnectionView: View {
     @Environment(\.scenePhase) private var scenePhase
     private var access: SavedHostAccess { workspace.access }
     @State private var request: Request?
+    @State private var availableStart: DaemonStartReview?
+    @State private var openTerminal: OpenTerminal?
+    @State private var reviewingStart: DaemonStartReview?
+    @State private var approvedStart: DaemonStartReview?
+    @State private var reviewingFirstSession: DaemonStartReview?
+    @State private var approvedFirstSession: DaemonStartReview?
     @State private var enrollment: Enrollment?
     @State private var sheet: Sheet?
     @State private var sessions: [RuwacSession]?
@@ -46,9 +76,19 @@ struct SavedHostConnectionView: View {
     var body: some View {
         Form {
             Section("Sessions") {
-                if request != nil {
-                    ProgressView(host.fingerprint.isEmpty ? "Checking Host Key…" : "Discovering Sessions…")
-                    Button("Cancel Discovery") { request = nil }
+                if let request {
+                    switch request.action {
+                    case .start:
+                        ProgressView("Starting RUWAC…")
+                    case .createFirstSession:
+                        ProgressView("Opening the First Session…")
+                    case .openAvailable, .prepareFirstSession:
+                        ProgressView("Checking Available Terminals…")
+                        Button("Cancel Discovery") { self.request = nil }
+                    case .discover:
+                        ProgressView(host.fingerprint.isEmpty ? "Checking Host Key…" : "Discovering Sessions…")
+                        Button("Cancel Discovery") { self.request = nil }
+                    }
                 } else {
                     Button(sessions == nil ? "Discover Sessions" : "Refresh Sessions", action: discover)
                         .disabled(host.username.isEmpty || enrollment != nil)
@@ -62,10 +102,19 @@ struct SavedHostConnectionView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("ssh-discovery-error")
                 }
+                if let availableStart, request == nil {
+                    Button("Review Starting RUWAC", systemImage: "play.circle") { reviewingStart = availableStart }
+                }
                 if let sessions {
                     if sessions.isEmpty {
                         Text("No Sessions").foregroundStyle(.secondary)
+                        Button("Review Opening First Session", systemImage: "plus.rectangle") {
+                            prepareFirstSession()
+                        }
+                        .disabled(request != nil || access.current(for: host) == nil)
                     } else {
+                        Button("Open Available Terminal", systemImage: "terminal", action: openAvailableTerminal)
+                            .disabled(request != nil || access.current(for: host) == nil)
                         NavigationLink(value: AgentDashboardDestination.dashboard) {
                             Label("Agents and Panes", systemImage: "rectangle.grid.2x2")
                         }
@@ -142,6 +191,10 @@ struct SavedHostConnectionView: View {
         .navigationDestination(for: RuwacSession.self) { session in
             SavedSessionInventoryView(host: host, workspace: workspace, session: session, tabActions: tabActions)
         }
+        .navigationDestination(item: $openTerminal) { terminal in
+            SavedPaneOutputView(host: host, workspace: workspace, session: terminal.session,
+                                terminal: terminal.selection, initialRoute: terminal.route, tabActions: tabActions)
+        }
         .task(id: enrollment?.id) {
             guard let enrollment else { return }
             await installKey(enrollment)
@@ -153,6 +206,11 @@ struct SavedHostConnectionView: View {
         .onChange(of: tabActive) { _, active in
             if !active {
                 request = nil
+                availableStart = nil
+                reviewingStart = nil
+                approvedStart = nil
+                reviewingFirstSession = nil
+                approvedFirstSession = nil
                 sheet = nil
             }
         }
@@ -161,7 +219,62 @@ struct SavedHostConnectionView: View {
             if phase == .background {
                 request?.transport?.disconnect()
                 request = nil
+                availableStart = nil
+                reviewingStart = nil
+                approvedStart = nil
+                reviewingFirstSession = nil
+                approvedFirstSession = nil
                 access.disconnect()
+            }
+        }
+        .sheet(item: $reviewingStart, onDismiss: startReviewedDaemon) { review in
+            NavigationStack {
+                Form {
+                    Text(verbatim: review.route.login)
+                    Text(verbatim: review.route.executable)
+                    Text(verbatim: review.route.socket)
+                    Text("Start or reuse this daemon. Existing sessions stay open.")
+                }
+                .navigationTitle("Start RUWAC")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { reviewingStart = nil }
+                            .accessibilityIdentifier("cancel-daemon-start")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Start RUWAC") {
+                            approvedStart = review
+                            reviewingStart = nil
+                        }
+                        .accessibilityIdentifier("approve-daemon-start")
+                    }
+                }
+            }
+        }
+        .sheet(item: $reviewingFirstSession, onDismiss: openReviewedFirstSession) { review in
+            NavigationStack {
+                Form {
+                    Text(verbatim: review.route.login)
+                    Text(verbatim: review.route.executable)
+                    Text(verbatim: review.route.socket)
+                    Text("Open session a with the account’s cx command when present, or Codex Resume. RUWAC checks again that no sessions exist before opening it.")
+                }
+                .navigationTitle("Open First Session")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { reviewingFirstSession = nil }
+                            .accessibilityIdentifier("cancel-first-session")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Open Session") {
+                            approvedFirstSession = review
+                            reviewingFirstSession = nil
+                        }
+                        .accessibilityIdentifier("approve-first-session")
+                    }
+                }
             }
         }
         .sheet(isPresented: $showingThreads) { SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions) }
@@ -204,6 +317,7 @@ struct SavedHostConnectionView: View {
 
     private func discover() {
         failure = nil
+        availableStart = nil
         if host.fingerprint.isEmpty {
             start(nil)
         } else if let current = access.current(for: host) {
@@ -256,11 +370,88 @@ struct SavedHostConnectionView: View {
         }
     }
 
+    private func openAvailableTerminal() {
+        guard request == nil, tabActive, scenePhase == .active, let transport = access.current(for: host) else { return }
+        failure = nil
+        availableStart = nil
+        request = Request(transport: transport, action: .openAvailable)
+    }
+
+    private func startReviewedDaemon() {
+        let review = approvedStart
+        approvedStart = nil
+        guard let review, availableStart?.id == review.id, tabActive, scenePhase == .active, request == nil else { return }
+        availableStart = nil
+        failure = nil
+        request = Request(transport: review.transport, action: .start(review.route))
+    }
+
+    private func prepareFirstSession() {
+        guard request == nil, sessions?.isEmpty == true, tabActive, scenePhase == .active,
+              let transport = access.current(for: host) else { return }
+        failure = nil
+        request = Request(transport: transport, action: .prepareFirstSession)
+    }
+
+    private func openReviewedFirstSession() {
+        let review = approvedFirstSession
+        approvedFirstSession = nil
+        guard let review, tabActive, scenePhase == .active, request == nil, sessions?.isEmpty == true,
+              access.current(for: host) === review.transport else { return }
+        sessions = nil
+        failure = nil
+        request = Request(transport: review.transport, action: .createFirstSession(review.route))
+    }
+
     private func run(_ operation: Request) async {
         defer { if request?.id == operation.id { request = nil } }
         do {
             if let transport = operation.transport {
-                let found = try await RuwacClient(transport: transport).sessions()
+                let route: SavedHost?
+                switch operation.action {
+                case .openAvailable, .prepareFirstSession:
+                    if let pinned = workspace.startedDaemonRoute {
+                        route = pinned
+                    } else {
+                        route = try await transport.resolvedPaneHost()
+                    }
+                    guard route?.socket.isEmpty == false else { throw SavedSSHError.invalidReply }
+                default:
+                    route = operation.action.reviewedRoute ?? workspace.startedDaemonRoute
+                }
+                var createdSession: String?
+                switch operation.action {
+                case .start(let reviewed):
+                    try await transport.startReviewedDaemon(on: reviewed)
+                case .createFirstSession(let reviewed):
+                    createdSession = try await transport.createReviewedFirstSession(on: reviewed, operation: operation.id)
+                default:
+                    break
+                }
+                let reader = SavedSSHTransport.PaneChannel(session: transport, socket: route?.socket ?? host.socket)
+                let client = RuwacClient(transport: reader)
+                let found = try await client.sessions()
+                try Task.checkCancellation()
+                guard request?.id == operation.id else { return }
+                switch operation.action {
+                case .prepareFirstSession:
+                    if found.isEmpty, let route {
+                        reviewingFirstSession = DaemonStartReview(transport: transport, route: route)
+                    }
+                case .createFirstSession:
+                    if let createdSession, let session = found.first(where: { $0.id == createdSession }), let route {
+                        try await showPreferredTerminal(using: client, in: [session], route: route, request: operation)
+                    } else if let createdSession, !found.contains(where: { $0.id == createdSession }) {
+                        throw SavedSSHError.invalidReply
+                    }
+                    if let route { workspace.startedDaemonRoute = route }
+                case .openAvailable:
+                    if let route { try await showPreferredTerminal(using: client, in: found, route: route, request: operation) }
+                case .start:
+                    workspace.startedDaemonRoute = route
+                case .discover:
+                    break
+                }
                 try Task.checkCancellation()
                 guard request?.id == operation.id else { return }
                 access.remember(transport)
@@ -273,9 +464,36 @@ struct SavedHostConnectionView: View {
             }
         } catch {
             guard !Task.isCancelled, request?.id == operation.id else { return }
-            if let transport = operation.transport { access.forget(transport, after: error) }
-            failure = error.localizedDescription
+            if let transport = operation.transport {
+                access.forget(transport, after: error)
+                if case .discover = operation.action, !host.fingerprint.isEmpty,
+                   (error as? SavedSSHError) == .remoteFailure,
+                   let stopped = try? await transport.reviewableStoppedDaemon(on: workspace.startedDaemonRoute ?? host) {
+                    guard !Task.isCancelled, request?.id == operation.id else { return }
+                    availableStart = DaemonStartReview(transport: transport, route: stopped)
+                }
+            }
+            switch operation.action {
+            case .start:
+                failure = "Couldn’t confirm the RUWAC daemon is ready. Refresh Sessions before trying again."
+            case .createFirstSession:
+                failure = "The first session might have opened. Refresh Sessions before trying again."
+            default:
+                failure = error.localizedDescription
+            }
         }
+    }
+    private func showPreferredTerminal(using client: RuwacClient, in sessions: [RuwacSession], route: SavedHost,
+                                       request operation: Request) async throws {
+        let preferred = try await client.preferredTerminal(in: sessions)
+        try Task.checkCancellation()
+        guard request?.id == operation.id else { return }
+        guard let (session, window, pane) = preferred else {
+            failure = "No terminal panes are available."
+            return
+        }
+        let title = window.name.isEmpty ? window.id : window.name
+        openTerminal = OpenTerminal(route: route, session: session, selection: TerminalSelection(pane: pane, title: title))
     }
 }
 

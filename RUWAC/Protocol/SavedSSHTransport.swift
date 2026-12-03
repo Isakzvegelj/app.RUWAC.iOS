@@ -180,6 +180,83 @@ final class SavedSSHTransport: RuwacTransport {
         }
     }
 
+    func reviewableStoppedDaemon(on route: SavedHost) async throws -> SavedHost? {
+        struct EngineStatus: Decodable {
+            struct Result: Decodable {
+                let installed_cli: String
+                let socket: String
+                let running: Bool
+            }
+            let version: Int
+            let result: Result
+        }
+        try host.validate(requireUsername: true)
+        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
+        if route.socket.isEmpty {
+            guard HostTabIdentity(route) == HostTabIdentity(host) else { throw ThreadPickerError.unknownRoute }
+        } else {
+            try validateWindowRoute(route)
+        }
+        let prefix = route.socket.isEmpty ? "" : " --socket \(shellQuote(route.socket))"
+        let bytes = try await connection.run(input: Data(), command: executableCommand(arguments: prefix + " engine status --json"))
+        let reply = try JSONDecoder().decode(EngineStatus.self, from: bytes)
+        guard reply.version == 0, !reply.result.installed_cli.isEmpty, !reply.result.running,
+              reply.result.socket.hasPrefix("/"), reply.result.socket.utf8.count <= 107,
+              !reply.result.socket.containsISOControl,
+              route.socket.isEmpty || route.socket.utf8.elementsEqual(reply.result.socket.utf8) else { return nil }
+        var pinned = route
+        pinned.socket = reply.result.socket
+        try validateWindowRoute(pinned)
+        return pinned
+    }
+
+    func startReviewedDaemon(on route: SavedHost) async throws {
+        struct StartResult: Decodable {
+            struct Result: Decodable { let ready: Bool }
+            let version: Int
+            let result: Result
+        }
+        try host.validate(requireUsername: true)
+        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
+        try validateWindowRoute(route)
+        let bytes = try await connection.run(input: Data(), command: requestCommand(socket: route.socket, verb: .start),
+                                             timeout: .seconds(30))
+        let reply = try JSONDecoder().decode(StartResult.self, from: bytes)
+        guard reply.version == 0, reply.result.ready else { throw SavedSSHError.invalidReply }
+    }
+
+    func createReviewedFirstSession(on route: SavedHost, operation: UUID) async throws -> String? {
+        struct FirstSessionRequest: Encodable {
+            let id: String
+            let executable: String
+            let socket: String
+        }
+        struct FirstSessionReply: Decodable {
+            struct Result: Decodable {
+                let session: String?
+                let existing: Bool
+            }
+            let id: String?
+            let result: Result?
+        }
+        try host.validate(requireUsername: true)
+        guard !host.fingerprint.isEmpty else { throw SavedSSHError.hostKeyUnavailable }
+        try validateWindowRoute(route)
+        guard let helper = Bundle.main.url(forResource: "open-first-session", withExtension: "py") else {
+            throw SavedSSHError.commandUnavailable
+        }
+        let source = try String(contentsOf: helper, encoding: .utf8)
+        let request = FirstSessionRequest(id: operation.uuidString, executable: route.executable, socket: route.socket)
+        let bytes = try await connection.run(input: JSONEncoder().encode(request),
+                                             command: "exec python3 -c " + shellQuote(source), timeout: .seconds(48))
+        let receipt = try JSONDecoder().decode(FirstSessionReply.self, from: bytes)
+        guard receipt.id == request.id, let result = receipt.result else { throw SavedSSHError.invalidReply }
+        if result.existing, result.session == nil { return nil }
+        guard !result.existing, let session = result.session,
+              session.wholeMatch(of: /session_[0-9a-f]{32}/) != nil else { throw SavedSSHError.invalidReply }
+        return session
+    }
+
     func inspectRemotePackages() async throws -> RemotePackageStatus {
         try await exchangePackages(.inspect, timeout: .seconds(45))
     }
@@ -394,6 +471,7 @@ final class SavedSSHTransport: RuwacTransport {
     private enum Verb: String {
         case request
         case image = "image-receive"
+        case start
     }
 
     var command: String { requestCommand(socket: host.socket) }

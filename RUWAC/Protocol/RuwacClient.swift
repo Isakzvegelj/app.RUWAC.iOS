@@ -83,6 +83,23 @@ struct RuwacClient: Sendable {
         }
     }
 
+    func preferredTerminal(in sessions: [RuwacSession]) async throws -> (RuwacSession, SessionWindow, RuwacPane)? {
+        var fallback: (index: Int, session: RuwacSession, window: SessionWindow, pane: RuwacPane)?
+        let preferred = sessions.indices.filter { sessions[$0].name == "a" }
+        let remaining = sessions.indices.filter { sessions[$0].name != "a" }
+        for index in preferred + remaining {
+            let session = sessions[index]
+            let windows = try await inventory(in: session)
+            for window in windows {
+                if let live = window.panes.first(where: { !$0.ended }) { return (session, window, live) }
+                if let first = window.panes.first, index < (fallback?.index ?? Int.max) {
+                    fallback = (index, session, window, first)
+                }
+            }
+        }
+        return fallback.map { ($0.session, $0.window, $0.pane) }
+    }
+
     func nextWindow(in session: RuwacSession, from pane: RuwacPane) async throws -> (RuwacPane, String)? {
         let windows = try await inventory(in: session)
         guard let current = windows.firstIndex(where: { $0.id == pane.window && $0.panes.contains(where: { $0.id == pane.id }) }) else {

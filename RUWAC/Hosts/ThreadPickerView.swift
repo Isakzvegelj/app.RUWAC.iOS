@@ -77,7 +77,8 @@ struct ThreadPickerView: View {
             defer { if self.lookup?.id == lookup.id { self.lookup = nil } }
             do {
                 let checked = try await ReviewedThreadPicker(provider: lookup.provider, session: session,
-                                                            connection: lookup.connection)
+                                                            connection: lookup.connection,
+                                                            startedDaemonRoute: workspace.startedDaemonRoute)
                 try Task.checkCancellation()
                 guard self.lookup?.id == lookup.id, scenePhase == .active else { return }
                 access.remember(lookup.connection)

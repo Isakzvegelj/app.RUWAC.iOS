@@ -241,6 +241,89 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testFirstSessionRequiresReviewAndOpensItsExactReceiptPane() throws {
+        let app = try reviewFirstSession(account: "empty-session-ui")
+        try tapWhenReady(app.buttons["cancel-first-session"])
+        let closed = NSPredicate(format: "exists == false")
+        let sheet = app.navigationBars["Open First Session"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: closed, object: sheet)], timeout: 12), .completed)
+        XCTAssertTrue(app.staticTexts["No Sessions"].exists)
+        try tapWhenReady(app.buttons["Review Opening First Session"])
+        try tapWhenReady(app.buttons["approve-first-session"])
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
+    func testFirstSessionApprovalPreservesAnExistingConcurrentSession() throws {
+        let app = try reviewFirstSession(account: "empty-session-race-ui")
+        try tapWhenReady(app.buttons["approve-first-session"])
+        XCTAssertTrue(app.buttons["a"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.staticTexts["snapshot-output"].exists)
+        XCTAssertFalse(app.buttons["Review Opening First Session"].exists)
+    }
+
+    @MainActor
+    private func reviewFirstSession(account: String) throws -> XCUIApplication {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: account)
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(app.staticTexts["No Sessions"].waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Review Opening First Session"])
+        XCTAssertTrue(app.navigationBars["Open First Session"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["/fixture/socket path"].exists)
+        return app
+    }
+
+    @MainActor
+    func testOpenAvailableTerminalPrefersTheRunningAWithoutWriting() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "preferred-terminal-ui")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        XCTAssertTrue(app.buttons["first session"].waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Open Available Terminal"])
+        XCTAssertTrue(waitForLabel(app.staticTexts["snapshot-output"], containing: "SSH running pane output"))
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
+    func testInstalledDaemonStartRequiresApprovalAndReusesPinnedSession() throws {
+        try verifyInstalledDaemonStart(account: "daemon-start-ui", socket: "/fixture/socket path")
+    }
+
+    @MainActor
+    func testDefaultDaemonStartReviewsAndPinsTheReportedSocket() throws {
+        try verifyInstalledDaemonStart(account: "daemon-default-start-ui", socket: "")
+    }
+
+    @MainActor
+    private func verifyInstalledDaemonStart(account: String, socket: String) throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: account, socket: socket)
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        let review = app.buttons["Review Starting RUWAC"]
+        try tapWhenReady(review)
+        XCTAssertTrue(app.staticTexts["/fixture/socket path"].exists)
+        let sheet = app.navigationBars["Start RUWAC"]
+        let closed = NSPredicate(format: "exists == false")
+        try tapWhenReady(app.buttons["cancel-daemon-start"])
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: closed, object: sheet)], timeout: 12), .completed)
+        XCTAssertFalse(app.buttons["SSH fixture session"].exists)
+
+        try tapWhenReady(review)
+        try tapWhenReady(app.buttons["approve-daemon-start"])
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: closed, object: sheet)], timeout: 12), .completed)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        XCTAssertTrue(waitForLabel(app.staticTexts["snapshot-output"], containing: "SSH running pane output"))
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
     func testRemotePackageMaintenanceWaitsForExplicitApproval() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "package-fixture",
@@ -659,7 +742,8 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     @MainActor
     private func openSavedHost(fixture: Fixture, fingerprint: String, username: String,
                                dictationTranscript: String? = nil, secondHost: Bool = false,
-                               attachment: String? = nil, executable: String = "/fixture/ruwac") throws -> XCUIApplication {
+                               attachment: String? = nil, executable: String = "/fixture/ruwac",
+                               socket: String? = nil) throws -> XCUIApplication {
         let catalog = UUID().uuidString
         let scope = catalog.replacingOccurrences(of: "-", with: "").lowercased()
         func account(_ username: String) -> String {
@@ -668,7 +752,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let host: [String: Any] = [
             "id": "ssh-fixture", "name": "SSH fixture host", "hostname": "127.0.0.1", "port": fixture.port,
             "username": account(username), "auth": "PASSWORD", "fingerprint": fingerprint, "executable": executable,
-            "socket": fixture.catalogSocket ?? "/fixture/socket path",
+            "socket": socket ?? fixture.catalogSocket ?? "/fixture/socket path",
         ]
         var hosts = [host]
         if secondHost {

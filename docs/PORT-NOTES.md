@@ -2,7 +2,7 @@
 
 ## References inspected
 
-The latest mobile intake verified Android **0.2.17, build 25** and Linux **0.6.0** source. The remote package operation was qualified on disposable Fedora 44.
+The latest mobile intake verified Android **0.2.17, build 25 stable** and Linux **0.6.1**. The remote package operation was qualified on disposable Fedora 44. Linux remote voice has a separate [iOS transport assessment](REMOTE-VOICE.md).
 
 The mobile workspace intake verified Android **0.2.15, build 23** and Linux **0.4.99**.
 
@@ -42,7 +42,7 @@ Add `--live-input` to exercise a reviewed paste and a separately approved Enter 
 
 | Workflow | Current SwiftUI behavior | Remaining parity |
 | --- | --- | --- |
-| Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. Open hosts retain independent navigation and drafts. The searchable dashboard lists agents and other panes. | Open an available terminal or start an installed RUWAC daemon after review. |
+| Android Home/Machines → Agents | Local Add Host, reviewed `ruwac.hosts.v1` import and atomic catalog changes. Saved hosts discover sessions, windows and running or ended panes over pinned SSH. Open hosts retain independent navigation and drafts. The searchable dashboard lists agents and other panes. If discovery fails, a pinned read-only engine check can offer to start an installed, stopped daemon. Review shows the SSH account, executable and exact socket. Discovery, panes and threads then use that socket. Open Available Terminal prefers a running pane in session `a`, then another running pane, then the first ended pane. With an empty engine, the user can review opening session `a` with `cx` or Codex Resume. Android and iOS use the same account lock and recheck that the engine is still empty. | Additional provider launch shortcuts and physical-device qualification. |
 | Existing terminals | Demo and saved hosts can fetch up to 200 lines from the selected pane's active buffer, including saved output from ended panes. Running saved panes refresh on daemon revisions where supported and fall back to bounded polling. | Pixel-accurate grid layout and paged scrollback. Refresh discovery if a target disappears. |
 | Terminal colors and fullscreen | ANSI, 256-color and RGB styling by default, with a plain-text toggle. Fullscreen expands the current snapshot and opens the same reviewed draft, key and dictation controls for live panes. Scrolling back pauses following for that pane. Manual refresh keeps the color setting. The Sessions picker restores fullscreen on the selected pane and preserves each pane’s draft. | Restore scroll position when moving between terminal presentations. Connection and input controls depend on live transport. |
 | Reconnect | Disconnect SSH retains the draft and last snapshot and stops live refresh. Reconnect is explicit after a manual disconnect and checks the same saved SSH endpoint, session, window, pane, root PID and process start time. | Unconfirmed sends are recorded before possible terminal mutation and remain blocked across app relaunch. Android also retains unsent drafts in memory. |

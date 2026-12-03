@@ -7,8 +7,14 @@ struct ReviewedThreadPicker: Identifiable {
     let route: SavedHost
     private let transport: SavedSSHTransport.PaneChannel
 
-    init(provider: ThreadProvider, session: RuwacSession, connection: SavedSSHTransport) async throws {
-        let route = try await connection.resolvedPaneHost()
+    init(provider: ThreadProvider, session: RuwacSession, connection: SavedSSHTransport,
+         startedDaemonRoute: SavedHost? = nil) async throws {
+        let route: SavedHost
+        if let startedDaemonRoute {
+            route = startedDaemonRoute
+        } else {
+            route = try await connection.resolvedPaneHost()
+        }
         guard !route.socket.isEmpty else { throw ThreadPickerError.unknownRoute }
         let transport = try connection.pickerTransport(on: route)
         let available = try await RuwacClient(transport: transport).sessions()

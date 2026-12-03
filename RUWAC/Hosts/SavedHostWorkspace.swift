@@ -4,6 +4,7 @@ import SwiftUI
 @Observable
 final class SavedHostWorkspace {
     var path = NavigationPath()
+    var startedDaemonRoute: SavedHost?
     let access = SavedHostAccess()
     let savedThreads = SavedThreadCache()
     @ObservationIgnored private var terminals: [TerminalKey: SavedTerminalWorkspace] = [:]

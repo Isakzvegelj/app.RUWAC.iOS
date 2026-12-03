@@ -10,7 +10,11 @@ struct SavedSessionInventoryView: View {
         SavedHostRead(
             host: host, access: workspace.access, title: session.name, loadTitle: "Load Windows and Panes",
             loadingTitle: "Loading Windows and Panes…", failureTitle: "Couldn’t Load Inventory",
-            loadValue: { try await RuwacClient(transport: $0).inventory(in: session) }
+            loadValue: { transport in
+                let route = workspace.startedDaemonRoute ?? host
+                let client = SavedSSHTransport.PaneChannel(session: transport, socket: route.socket)
+                return try await RuwacClient(transport: client).inventory(in: session)
+            }
         ) { windows, refresh in
             inventory(windows)
                 .toolbar {
@@ -26,7 +30,8 @@ struct SavedSessionInventoryView: View {
             ThreadPickerView(host: host, workspace: workspace, session: session)
         }
         .navigationDestination(for: TerminalSelection.self) { terminal in
-            SavedPaneOutputView(host: host, workspace: workspace, session: session, terminal: terminal, tabActions: tabActions)
+            SavedPaneOutputView(host: host, workspace: workspace, session: session, terminal: terminal,
+                                initialRoute: workspace.startedDaemonRoute, tabActions: tabActions)
         }
     }
 

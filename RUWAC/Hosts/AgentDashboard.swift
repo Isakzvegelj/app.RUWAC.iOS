@@ -19,7 +19,12 @@ struct AgentDashboard: View {
         SavedHostRead(host: host, access: workspace.access, title: "Agents and Panes", loadTitle: "Load Dashboard",
                       loadingTitle: "Loading Agents and Panes…", failureTitle: "Couldn’t Load Dashboard",
                       loadValue: { connection in
-                          let route = try await connection.resolvedPaneHost()
+                          let route: SavedHost
+                          if let pinned = workspace.startedDaemonRoute {
+                              route = pinned
+                          } else {
+                              route = try await connection.resolvedPaneHost()
+                          }
                           let transport = SavedSSHTransport.PaneChannel(session: connection, socket: route.socket)
                           let jobs = try await RuwacClient(transport: transport).dashboardJobs()
                           return (route, jobs)

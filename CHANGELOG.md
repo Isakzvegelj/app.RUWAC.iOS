@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i6 - 2026-12-03 - ios
+- Review the exact SSH account and socket before starting an installed RUWAC daemon. Open an available terminal using Android’s existing-session preference. On an empty engine, review opening the first Codex session. An existing session takes precedence.
+
 ## v0.2.17i5 - 2026-12-03 - ios
 - Preserve unconfirmed terminal delivery across app relaunch. Check the same pinned pane before sending again, with no automatic retry.
 

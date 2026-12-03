@@ -18,5 +18,30 @@
     "behavior": "Refuse changed foreground identity and stop after uncertain delivery",
     "test": "RUWACTests/SavedSSHTransportTests.swift",
     "method": "testInputChecksForegroundAndNeverContinuesAfterAnUncertainPaste"
+  },
+  "IOS-SSH-002": {
+    "behavior": "Review the exact socket before recovering an installed daemon",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testDefaultDaemonStartReviewsAndPinsTheReportedSocket"
+  },
+  "IOS-NAV-001": {
+    "behavior": "Open the Android-preferred running session without terminal writes",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testOpenAvailableTerminalPrefersTheRunningAWithoutWriting"
+  },
+  "IOS-NAV-002": {
+    "behavior": "Require review before opening the first session",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testFirstSessionRequiresReviewAndOpensItsExactReceiptPane"
+  },
+  "IOS-NAV-003": {
+    "behavior": "Preserve a session created by a concurrent client",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testFirstSessionApprovalPreservesAnExistingConcurrentSession"
+  },
+  "IOS-INPUT-002": {
+    "behavior": "Preserve an unconfirmed terminal delivery across relaunch",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testLostPasteHoldsInputAfterAppRelaunchUntilInspection"
   }
 }

@@ -35,10 +35,16 @@ IMAGE_STAGE = b"umask 077; exec mktemp -d /tmp/ruwac-ios-XXXXXXXXXX"
 IMAGE_DIRECTORY = "/tmp/ruwac-ios-Abc123def4"
 USERNAME = "fixture"
 INTERACTIVE = {"interactive", "changed-target", "lost-paste", "reconnect", "threads", "threads-ui", "threads-loss",
-               "dictation-target"}
+               "dictation-target", "preferred-terminal-ui"}
 EXECUTABLE = "/fixture/ruwac"
 SOCKET = "/fixture/socket path"
 COMMAND = f"exec '{EXECUTABLE}' --socket '{SOCKET}' request".encode()
+DAEMON_STATUS_COMMAND = COMMAND.removesuffix(b"request") + b"engine status --json"
+DAEMON_DEFAULT_REQUEST = f"exec '{EXECUTABLE}' request".encode()
+DAEMON_DEFAULT_STATUS = f"exec '{EXECUTABLE}' engine status --json".encode()
+DAEMON_START_USERS = {"daemon-start-ui", "daemon-default-start-ui"}
+FIRST_SESSION_USERS = {"empty-session-ui", "empty-session-race-ui"}
+DAEMON_START_COMMAND = COMMAND.removesuffix(b"request") + b"start"
 INTERACTIVE.update({"changed-folder", "fullscreen-scroll", "fullscreen-input", "image-submit-ui"})
 LIMIT = 1024 * 1024
 SESSION_ID = "session_" + "1" * 32
@@ -103,6 +109,9 @@ PHONE_KEY_ENROLL = (b"exec python3 -c '" + PHONE_KEY_HELPER.read_bytes().replace
                     if PHONE_KEY_HELPER.is_file() else None)
 PHONE_KEY_VERIFY = b"printf 'RUWAC_KEY_VERIFIED\\n'"
 PHONE_KEY_ACCOUNT = "enroll-phone-key"
+FIRST_SESSION_HELPER = PHONE_KEY_HELPER.with_name("open-first-session.py")
+FIRST_SESSION_COMMAND = (b"exec python3 -c '" + FIRST_SESSION_HELPER.read_bytes().replace(b"'", b"'\\''") + b"'"
+                         if FIRST_SESSION_HELPER.is_file() else None)
 PACKAGE_HELPER = PHONE_KEY_HELPER.with_name("remote-ruwac-packages.py")
 PACKAGE_COMMAND = (b"exec python3 -c '" + PACKAGE_HELPER.read_bytes().replace(b"'", b"'\\''") + b"'"
                    if PACKAGE_HELPER.is_file() else None)
@@ -158,7 +167,7 @@ class Fixture(paramiko.ServerInterface):
         if separator and not re.fullmatch(r"[a-fA-F0-9]{32}", run_id):
             self.audit("password", username=username, accepted=False)
             return paramiko.AUTH_FAILED
-        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch", "shell-window", "package-fixture"} | INTERACTIVE | IMAGE_USERS
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch", "shell-window", "package-fixture"} | INTERACTIVE | IMAGE_USERS | DAEMON_START_USERS | FIRST_SESSION_USERS
         if username == PHONE_KEY_ACCOUNT:
             allowed = self.key_home is not None
         if username == "live-paste":
@@ -197,8 +206,12 @@ class Fixture(paramiko.ServerInterface):
         event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
         key_command = command if self.username == PHONE_KEY_ACCOUNT and command in {PHONE_KEY_ENROLL, PHONE_KEY_VERIFY} else None
         package_command = self.username == "package-fixture" and command == PACKAGE_COMMAND
-        accepted = (command == COMMAND or is_thread_command or event_id is not None
-                    or image_command is not None or key_command is not None or package_command)
+        first_session = self.username in FIRST_SESSION_USERS and command == FIRST_SESSION_COMMAND
+        status_command = DAEMON_DEFAULT_STATUS if self.username == "daemon-default-start-ui" else DAEMON_STATUS_COMMAND
+        daemon_command = command if self.username in DAEMON_START_USERS and command in {status_command, DAEMON_START_COMMAND} else None
+        allows_default_request = self.username == "daemon-default-start-ui" and command == DAEMON_DEFAULT_REQUEST
+        accepted = (command == COMMAND or allows_default_request or is_thread_command or event_id is not None
+                    or image_command is not None or key_command is not None or package_command or daemon_command is not None or first_session)
         is_route_probe = False
         if not accepted and thread_fixture is not None:
             route_probe = (br"""if [ "${RUWAC_SOCKET+x}" = x ]; then printf '%s\000' "$RUWAC_SOCKET"; else """
@@ -208,7 +221,7 @@ class Fixture(paramiko.ServerInterface):
         self.audit("exec", accepted=accepted, username=self.username)
         if accepted:
             with self.command_ready:
-                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe, image_command, key_command, package_command)
+                self.commands[channel.get_id()] = (is_thread_command, event_id, is_route_probe, image_command, key_command, package_command, daemon_command, first_session)
                 self.command_ready.notify_all()
         return accepted
 
@@ -220,6 +233,8 @@ class Terminal:
     def __init__(self):
         self.images = {}
         self.picker_receipt = None
+        self.daemon_started = False
+        self.first_session_visible = False
         self.highlighted_choice = 1
         self.chosen_option = False
         self.lock = threading.Lock()
@@ -329,6 +344,24 @@ def discovery_reply(query, username, audit, terminal, threads=None):
             raise ValueError("The live PTY lane is disabled")
         return read_pty_request(*LIVE_PTY, query)
     method, params = query["method"], query["params"]
+    if username == "preferred-terminal-ui" and method == "session.list":
+        assert params == {} and query.get("idempotency_key") is None
+        fallback = dict(SESSIONS[0], id="session_" + "7" * 32, name="first session")
+        audit("request", method=method, username=username)
+        return {"version": 0, "id": query["id"], "result": [fallback, dict(SESSIONS[0], name="a")]}, 0
+    if username in FIRST_SESSION_USERS and method == "session.list":
+        assert params == {} and query.get("idempotency_key") is None
+        with terminal.lock:
+            visible = terminal.first_session_visible
+        audit("request", method=method, username=username)
+        sessions = [dict(SESSIONS[0], name="a")] if visible else []
+        return {"version": 0, "id": query["id"], "result": sessions}, 0
+    if username in DAEMON_START_USERS and method == "session.list":
+        with terminal.lock:
+            started = terminal.daemon_started
+        if not started:
+            audit("daemon_stopped", username=username)
+            return {}, 1
     if username in IMAGE_USERS and method in {"schema", "agent.probe", "job.query"}:
         assert query["version"] == 0
         if method == "schema":
@@ -374,7 +407,7 @@ def discovery_reply(query, username, audit, terminal, threads=None):
                   "pid": 503, "started_ms": 1234, "phase": "running", "pane_ended": False,
                   "foreground": {"pid": 503, "command": "bash"}}
         return {"version": 0, "id": query["id"], "result": result}, 0
-    if username == "picker-ui" and operation is None:
+    if username in {"picker-ui", "preferred-terminal-ui"} and operation is None:
         result = picker_reply(method, params)
         if result is not None:
             audit("request", method=method, session=params.get("session"), pane=params.get("pane"), username=username)
@@ -486,7 +519,7 @@ def serve_channel(channel, fixture, audit):
                 channel_id = channel.get_id()
                 if not fixture.command_ready.wait_for(lambda: channel_id in fixture.commands, timeout=5):
                     return
-                is_thread_command, event_id, is_route_probe, image_command, key_command, package_command = fixture.commands.pop(channel_id)
+                is_thread_command, event_id, is_route_probe, image_command, key_command, package_command, daemon_command, first_session = fixture.commands.pop(channel_id)
             if event_id is not None:
                 terminal.stream_events(channel, event_id)
                 return
@@ -495,6 +528,39 @@ def serve_channel(channel, fixture, audit):
             with channel.makefile("rb") as incoming:
                 body = incoming.read(limit + 1)
             assert len(body) <= limit
+            if first_session:
+                request = json.loads(body)
+                assert set(request) == {"id", "executable", "socket"}
+                assert str(uuid.UUID(request["id"])) == request["id"].lower()
+                assert request["executable"] == EXECUTABLE and request["socket"] == SOCKET
+                with terminal.lock:
+                    assert not terminal.first_session_visible
+                    terminal.first_session_visible = True
+                if fixture.username == "empty-session-race-ui":
+                    result = {"existing": True}
+                    audit("first_session_existing", username=fixture.username)
+                else:
+                    result = {"existing": False, "session": SESSION_ID}
+                    audit("first_session_created", username=fixture.username, session=SESSION_ID)
+                channel.sendall(json.dumps({"id": request["id"], "result": result}).encode() + b"\n")
+                channel.send_exit_status(0)
+                return
+            if daemon_command is not None:
+                assert not body
+                if daemon_command in {DAEMON_STATUS_COMMAND, DAEMON_DEFAULT_STATUS}:
+                    with terminal.lock:
+                        running = terminal.daemon_started
+                    result = {"installed_cli": "0.6.0", "socket": SOCKET, "running": running}
+                    audit("daemon_status", username=fixture.username)
+                else:
+                    with terminal.lock:
+                        assert not terminal.daemon_started
+                        terminal.daemon_started = True
+                    result = {"ready": True, "start_requested": True}
+                    audit("daemon_start", username=fixture.username)
+                channel.sendall(json.dumps({"version": 0, "result": result}).encode() + b"\n")
+                channel.send_exit_status(0)
+                return
             if package_command:
                 package = json.loads(body)
                 assert set(package) == {"id", "operation"} and str(uuid.UUID(package["id"])) == package["id"]

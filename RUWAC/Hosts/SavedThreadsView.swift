@@ -295,7 +295,12 @@ struct SavedThreadsView: View {
         defer { if reviewing?.id == review.id { reviewing = nil } }
         failure = nil
         do {
-            let route = try await transport.resolvedPaneHost()
+            let route: SavedHost
+            if let pinned = workspace.startedDaemonRoute {
+                route = pinned
+            } else {
+                route = try await transport.resolvedPaneHost()
+            }
             try Task.checkCancellation()
             guard reviewing?.id == review.id, review.provider == provider, rows.contains(review.thread) else { return }
             selected = Resume(provider: review.provider, thread: review.thread, host: route)
