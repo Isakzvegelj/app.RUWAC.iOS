@@ -86,6 +86,7 @@ private struct SavedTerminalPaneView: View {
     let inventory: SavedTerminalInventory
     let selectTerminal: (SavedTerminalDestination) -> Void
     @Binding var fullscreenDestination: SavedTerminalDestination.ID?
+    private let deliveryJournal = TerminalDeliveryJournal()
 
     @Environment(PaneTranscripts.self) private var paneTranscripts
     @Environment(\.connectionTabActive) private var tabActive
@@ -546,8 +547,8 @@ private struct SavedTerminalPaneView: View {
             }
             if let deliveryNotice = memory.deliveryNotice {
                 Text(deliveryNotice).font(.footnote)
-                Button("I checked the terminal") { memory.deliveryNotice = nil }
-                    .disabled(!checkedOutputAvailable || transport == nil || job?.acceptsInput != true)
+                Button("I checked the terminal", action: clearReviewedDelivery)
+                    .disabled(!checkedOutputAvailable || transport == nil || job?.acceptsInput != true || pending != nil)
             }
             if let windowNote { Text(verbatim: windowNote).font(.footnote).foregroundStyle(.secondary) }
             if memory.unconfirmedWindow && windowRequest == nil {
@@ -815,6 +816,15 @@ private struct SavedTerminalPaneView: View {
                         transcriptTarget = current
                         memory.identity = current
                         job = current
+                        if memory.deliveryNotice == nil {
+                            do {
+                                if try deliveryJournal.isPending(host: route, job: current) {
+                                    memory.deliveryNotice = TerminalDeliveryJournal.Failure.pending.localizedDescription
+                                }
+                            } catch {
+                                memory.deliveryNotice = error.localizedDescription
+                            }
+                        }
                     }
                 } catch let error as RPCError where error.code == "METHOD_NOT_FOUND" {
                     // Legacy engines still support safe read-only snapshots.
@@ -908,6 +918,16 @@ private struct SavedTerminalPaneView: View {
         self.proposed = nil
     }
 
+    private func clearReviewedDelivery() {
+        guard checkedOutputAvailable, pending == nil, transport != nil, let job, job.acceptsInput else { return }
+        do {
+            try deliveryJournal.clear(host: memory.observedHost ?? host, job: job)
+            memory.deliveryNotice = nil
+        } catch {
+            memory.deliveryNotice = error.localizedDescription
+        }
+    }
+
     private func requireDraftInspection(_ message: String) {
         memory.deliveryNotice = message
         job = nil
@@ -921,7 +941,14 @@ private struct SavedTerminalPaneView: View {
         ))
         defer { pending = nil }
         var imageWasObserved = false
+        var marker: URL?
         do {
+            try await client.verify(action.proposal.target, session: session, pane: terminal.pane)
+            try Task.checkCancellation()
+            guard transport === action.transport, tabActive, scenePhase == .active else { return }
+            var route = host
+            route.socket = action.socket
+            marker = try deliveryJournal.begin(host: route, job: action.proposal.target)
             if let image = action.proposal.image {
                 guard image.host.socket.utf8.elementsEqual(action.socket.utf8),
                       image.agent.process == action.proposal.target else { throw TerminalInputError.targetChanged }
@@ -948,13 +975,25 @@ private struct SavedTerminalPaneView: View {
                 try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
             }
             if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(memory.draft.utf8) { memory.draft = "" }
+            if let marker { try deliveryJournal.clear(marker) }
             if transport != nil { refresh() }
-        } catch let error as TerminalInputError where error.requiresDraftInspection {
+        } catch let error as TerminalDeliveryJournal.Failure {
             requireDraftInspection(error.localizedDescription)
+        } catch let error as TerminalInputError where !error.requiresDraftInspection && !imageWasObserved {
+            do {
+                if let marker { try deliveryJournal.clear(marker) }
+                if transport === action.transport { disconnect(error) }
+            } catch {
+                requireDraftInspection(error.localizedDescription)
+            }
         } catch {
-            if imageWasObserved {
+            if let inputError = error as? TerminalInputError, inputError.requiresDraftInspection {
+                requireDraftInspection(inputError.localizedDescription)
+            } else if imageWasObserved {
                 requireDraftInspection("The PNG was observed in the remote draft. Review that draft before trying again.")
-            } else if transport === action.transport {
+            } else if marker != nil {
+                requireDraftInspection(TerminalDeliveryJournal.Failure.pending.localizedDescription)
+            } else if transport === action.transport && !Task.isCancelled {
                 disconnect(error)
             }
         }

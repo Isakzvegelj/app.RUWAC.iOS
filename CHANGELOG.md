@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i5 - 2026-12-03 - ios
+- Preserve unconfirmed terminal delivery across app relaunch. Check the same pinned pane before sending again, with no automatic retry.
+
 ## v0.2.17i4 - 2026-12-03 - ios
 - Disconnect SSH from the terminal while keeping its last output and draft. Reconnect from fullscreen when ready.
 - Keep reviewed PNGs in per-pane drafts and attach them only after Send is confirmed. Hold text and Enter until the remote draft shows the image.

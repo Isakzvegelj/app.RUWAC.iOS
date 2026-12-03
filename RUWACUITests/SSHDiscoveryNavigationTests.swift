@@ -361,6 +361,41 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 1"))
     }
 
+    @MainActor
+    func testLostPasteHoldsInputAfterAppRelaunchUntilInspection() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "lost-paste")
+        func openPane() throws {
+            try tapWhenReady(app.buttons["Discover Sessions"])
+            try signIn(app, password: fixture.password)
+            try tapWhenReady(app.buttons["SSH fixture session"])
+            try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        }
+        try openPane()
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("review lost receipt")
+        try tapWhenReady(app.buttons["Send to terminal"])
+        try tapWhenReady(app.buttons["Paste and Send Enter"])
+        let firstNotice = app.staticTexts["Input may have reached the terminal. Check the output before sending anything else."]
+        XCTAssertTrue(firstNotice.waitForExistence(timeout: 12))
+
+        app.terminate()
+        app.launch()
+        try tapWhenReady(app.buttons["saved-host-ssh-fixture"])
+        try openPane()
+        let pending = app.staticTexts["An earlier delivery to this terminal is unconfirmed. Inspect the output before sending again."]
+        XCTAssertTrue(pending.waitForExistence(timeout: 12))
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "Paste receipts 1"))
+        XCTAssertTrue(waitForLabel(output, containing: "Enter receipts 0"))
+        XCTAssertFalse(app.buttons["Enter"].isEnabled)
+        try tapWhenReady(app.buttons["I checked the terminal"])
+        try tapWhenReady(app.buttons["Keys"])
+        XCTAssertTrue(app.buttons["Paste without Enter"].exists)
+        XCTAssertFalse(pending.exists)
+    }
+
     private func waitForReadOnlyCapture(_ element: XCUIElement, after previous: String) -> Bool {
         let update = NSPredicate(format: "label != %@ AND label CONTAINS %@", previous, "Read-only capture")
         let changed = XCTNSPredicateExpectation(predicate: update, object: element)
@@ -664,19 +699,24 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "fixture")
         app.buttons["Discover Sessions"].tap()
         try signIn(app, password: fixture.password)
+        func backgroundAndRestore() {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state == .runningBackgroundSuspended)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+        }
+
         let session = app.buttons["SSH fixture session"]
         XCTAssertTrue(session.waitForExistence(timeout: 12))
-        XCUIDevice.shared.press(.home)
-        app.activate()
-        session.tap()
+        backgroundAndRestore()
+        try tapWhenReady(session)
         try signIn(app, password: fixture.password)
         let picker = app.buttons["Open Provider Picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 12))
-        picker.tap()
-        XCTAssertTrue(app.buttons["Review New Window"].waitForExistence(timeout: 8))
-        XCUIDevice.shared.press(.home)
-        app.activate()
-        app.buttons["Review New Window"].tap()
+        try tapWhenReady(picker)
+        let review = app.buttons["Review New Window"]
+        XCTAssertTrue(review.waitForExistence(timeout: 8))
+        backgroundAndRestore()
+        try tapWhenReady(review)
         try signIn(app, password: fixture.password + "-incorrect")
         let reason = app.staticTexts["The server refused SSH authentication. Check the password or enrolled phone key."]
         XCTAssertTrue(reason.waitForExistence(timeout: 12))
