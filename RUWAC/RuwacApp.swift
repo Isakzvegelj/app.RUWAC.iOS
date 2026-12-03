@@ -135,6 +135,9 @@ struct SnapshotPresentation<FullscreenActions: View, Footer: View>: View {
     var disconnectSSH: (() -> Void)? = nil
     var onDismissFullscreen: () -> Void = {}
     var readingPaused = false
+    var pickerOptions: [TerminalPickerChoice] = []
+    var pickerEnabled = false
+    var choosePickerOption: (TerminalPickerChoice) -> Void = { _ in }
     @ViewBuilder let fullscreenActions: (@escaping (@escaping () -> Void) -> Void) -> FullscreenActions
     @ViewBuilder let footer: (Bool) -> Footer
 
@@ -159,7 +162,8 @@ struct SnapshotPresentation<FullscreenActions: View, Footer: View>: View {
                 .padding()
             Divider()
             SnapshotOutputView(output: output, colors: colors, identifier: "snapshot-output", follows: followsLatest,
-                               pauseFollowing: pauseFollowing)
+                               pauseFollowing: pauseFollowing, pickerOptions: pickerOptions,
+                               pickerEnabled: pickerEnabled, choosePickerOption: choosePickerOption)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !fullscreen { footer(false) }
@@ -208,7 +212,8 @@ struct SnapshotPresentation<FullscreenActions: View, Footer: View>: View {
         }) {
             NavigationStack {
                 SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output",
-                                   follows: followsLatest, pauseFollowing: pauseFollowing)
+                                   follows: followsLatest, pauseFollowing: pauseFollowing, pickerOptions: pickerOptions,
+                                   pickerEnabled: pickerEnabled, choosePickerOption: choosePickerOption)
                     .safeAreaInset(edge: .bottom, spacing: 0) { footer(true) }
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.inline)
@@ -317,6 +322,9 @@ private struct SnapshotOutputView: View {
     let identifier: String
     let follows: Bool
     let pauseFollowing: () -> Void
+    let pickerOptions: [TerminalPickerChoice]
+    let pickerEnabled: Bool
+    let choosePickerOption: (TerminalPickerChoice) -> Void
 
     var body: some View {
         if output.plainText.isEmpty {
@@ -325,11 +333,9 @@ private struct SnapshotOutputView: View {
             ScrollViewReader { reader in
                 ScrollView([.vertical, .horizontal]) {
                     VStack(alignment: .leading, spacing: 0) {
-                        outputText
+                        outputContent
                             .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
-                            .accessibilityLabel(Text(verbatim: output.plainText))
-                            .accessibilityIdentifier(identifier)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding()
                         Color.clear.frame(height: 1).id("snapshot-end")
                     }
@@ -350,12 +356,54 @@ private struct SnapshotOutputView: View {
         }
     }
 
-    private var outputText: Text {
-        if colors {
-            Text(output.attributedText(foreground: Color(uiColor: .label), background: Color(uiColor: .systemBackground)))
+    private var rendered: AttributedString {
+        colors
+            ? output.attributedText(foreground: Color(uiColor: .label), background: Color(uiColor: .systemBackground))
+            : AttributedString(output.plainText)
+    }
+
+    @ViewBuilder private var outputContent: some View {
+        if pickerOptions.isEmpty {
+            Text(rendered)
+                .textSelection(.enabled)
+                .accessibilityLabel(Text(verbatim: output.plainText))
+                .accessibilityIdentifier(identifier)
         } else {
-            Text(verbatim: output.plainText)
+            let options = Dictionary(uniqueKeysWithValues: pickerOptions.map { ($0.line, $0) })
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(pickerRows.enumerated()), id: \.offset) { line, row in
+                    if let choice = options[line] {
+                        Button {
+                            choosePickerOption(choice)
+                        } label: {
+                            Text(row)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(verbatim: choice.title))
+                        .accessibilityAddTraits(choice.highlighted ? .isSelected : [])
+                        .accessibilityIdentifier(identifier + "-picker-" + String(choice.number))
+                        .disabled(!pickerEnabled)
+                    } else {
+                        Text(row.characters.isEmpty ? AttributedString(" ") : row)
+                    }
+                }
+            }
         }
+    }
+
+    private var pickerRows: [AttributedString] {
+        let text = rendered
+        let characters = text.characters
+        var rows: [AttributedString] = []
+        var start = characters.startIndex
+        for lineEnd in characters.indices where characters[lineEnd] == "\n" {
+            rows.append(AttributedString(text[start..<lineEnd]))
+            start = characters.index(after: lineEnd)
+        }
+        rows.append(AttributedString(text[start..<characters.endIndex]))
+        return rows
     }
 }
 

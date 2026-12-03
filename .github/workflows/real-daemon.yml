@@ -1,10 +1,18 @@
 name: Linux RUWAC PTY acceptance
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      package_only:
+        description: Verify the reviewed Debian package without rebuilding the Swift PTY fixture
+        type: boolean
+        default: false
 permissions:
   contents: read
 
 jobs:
   paste-bytes:
+    if: github.event_name == 'pull_request' || !inputs.package_only
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:
@@ -42,3 +50,19 @@ jobs:
           "$RUNNER_TEMP/ssh-venv/bin/python" tests/check_linux_ssh.py \
             --build-dir "$RUNNER_TEMP/swift-ssh" \
             --live-input --live-daemon "$RUNNER_TEMP/ruwac-fixture/usr/bin/ruwac"
+
+  reviewed-debian:
+    if: github.event_name == 'workflow_dispatch' && inputs.package_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the reviewed package with APT
+        env:
+          GH_PROMPT_DISABLED: '1'
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS,RUNNER_ARCH,GH_PROMPT_DISABLED \
+            env "PATH=$PATH" python3 -B tests/check_debian_package.py

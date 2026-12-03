@@ -248,16 +248,21 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try signIn(app, password: fixture.password)
         try tapWhenReady(app.buttons["SSH fixture session"])
         try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
-        let choices = app.buttons["Picker Options"]
-        let snapshot = app.staticTexts["snapshot-output"]
-        try tapWhenReady(choices)
-        try tapWhenReady(app.buttons["Third fixture option"])
-        XCTAssertTrue(waitForLabel(snapshot, containing: "❯ 3. Third fixture option"))
-        try tapWhenReady(choices)
-        try tapWhenReady(app.buttons["Third fixture option"])
+        let inline = app.buttons["snapshot-output-picker-3"]
+        try tapWhenReady(inline)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: inline)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 12), .completed)
+
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+        let fullscreen = app.buttons["fullscreen-snapshot-output-picker-3"]
+        try tapWhenReady(fullscreen)
         XCTAssertTrue(app.buttons["Choose"].waitForExistence(timeout: 12))
-        XCTAssertFalse(snapshot.label.contains("Selected fixture option"))
+        try tapWhenReady(app.buttons["Cancel"])
+        XCTAssertTrue(fullscreen.waitForExistence(timeout: 12))
+        XCTAssertTrue(fullscreen.isSelected)
+        try tapWhenReady(fullscreen)
         try tapWhenReady(app.buttons["Choose"])
+        let snapshot = app.staticTexts["fullscreen-snapshot-output"]
         XCTAssertTrue(waitForLabel(snapshot, containing: "Selected fixture option 3"))
     }
 

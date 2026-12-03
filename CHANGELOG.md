@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v0.2.17i8 - 2026-12-03 - ios
+- Tap recognized Codex and Claude choices directly in inline and fullscreen output. Review the selected row before sending Enter.
+
 ## v0.2.17i7 - 2026-12-03 - ios
 - Review terminal input and provider shortcuts in native sheets. Switch fullscreen or ordinary terminal windows and open saved threads while keeping each pane draft.
 - Verify the reviewed Debian release artifact and workflow attestation before installing or updating RUWAC with APT.

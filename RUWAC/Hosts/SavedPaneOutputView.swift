@@ -337,12 +337,16 @@ private struct SavedTerminalPaneView: View {
     }
 
     private func snapshotView(_ snapshot: PaneSnapshot) -> some View {
-        SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
+        let options = pickerOptions(in: snapshot)
+        return SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: false, colors: $memory.colors,
                              fullscreen: $fullscreen, following: $memory.following,
                              refresh: refresh, statusOverride: outputStatus, canFollow: true,
                              canRefreshFullscreen: transport != nil, openSessions: openSessionsAction,
                              disconnectSSH: disconnectAction, onDismissFullscreen: finishFullscreenNavigation,
-                             readingPaused: showingThreads || confirmingWindow) { perform in
+                             readingPaused: showingThreads || confirmingWindow, pickerOptions: options,
+                             pickerEnabled: inputEnabled, choosePickerOption: { choice in
+                                 reviewPickerChoice(choice, options: options, snapshot: snapshot)
+                             }) { perform in
             fullscreenTerminalActions(perform)
         } footer: { inFullscreen in
             terminalFooter(inFullscreen: inFullscreen)
@@ -1088,18 +1092,13 @@ private struct SavedTerminalPaneView: View {
     }
 
     @ViewBuilder private var pickerControls: some View {
-        if let snapshot = memory.snapshot, let agentName,
-           let provider: ThreadProvider = agentName.contains("claude") ? .claude :
-               (agentName.contains("codex") ? .codex : nil) {
-            let plainText = TerminalOutput(snapshot.text, format: snapshot.format).plainText
-            let options = TerminalPickerChoices.choices(plainText, provider: provider)
+        if let snapshot = memory.snapshot {
+            let options = pickerOptions(in: snapshot)
             if !options.isEmpty {
                 Menu("Picker Options", systemImage: "list.bullet") {
                     ForEach(options) { choice in
                         Button {
-                            if let input = TerminalPickerChoices.input(for: choice, in: options, snapshot: snapshot) {
-                                propose(.key(input.key), picker: input)
-                            }
+                            reviewPickerChoice(choice, options: options, snapshot: snapshot)
                         } label: {
                             Label(choice.title, systemImage: choice.highlighted ? "checkmark.circle.fill" : "circle")
                         }
@@ -1108,6 +1107,23 @@ private struct SavedTerminalPaneView: View {
                 .disabled(!inputEnabled)
             }
         }
+    }
+
+    private func pickerOptions(in snapshot: PaneSnapshot) -> [TerminalPickerChoice] {
+        guard !snapshot.ended, let agentName,
+              let provider: ThreadProvider = agentName.contains("claude") ? .claude :
+                  (agentName.contains("codex") ? .codex : nil) else { return [] }
+        let plainText = TerminalOutput(snapshot.text, format: snapshot.format).plainText
+        return TerminalPickerChoices.choices(plainText, provider: provider)
+    }
+
+    private func reviewPickerChoice(_ choice: TerminalPickerChoice, options: [TerminalPickerChoice],
+                                    snapshot: PaneSnapshot) {
+        guard inputEnabled, !confirming, !reviewingImageSend, let current = memory.snapshot,
+              current.pane == snapshot.pane, current.format == snapshot.format, current.buffer == snapshot.buffer,
+              current.text.utf8.elementsEqual(snapshot.text.utf8),
+              let input = TerminalPickerChoices.input(for: choice, in: options, snapshot: current) else { return }
+        propose(.key(input.key), picker: input)
     }
 
     private var agentName: String? { job?.foreground?.command.lowercased() }
