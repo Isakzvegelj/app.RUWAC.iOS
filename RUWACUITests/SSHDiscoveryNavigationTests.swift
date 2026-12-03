@@ -220,6 +220,27 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteVoiceCommandIsReviewedWithoutChangingTheDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "terminal-choices")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("keep this draft")
+        try tapWhenReady(app.buttons["Keys"])
+        let voice = app.buttons["/voice"]
+        XCTAssertTrue(app.navigationBars["Terminal Keys"].waitForExistence(timeout: 12))
+        for _ in 0..<3 where !voice.isHittable { app.swipeUp() }
+        try tapWhenReady(voice)
+        XCTAssertTrue(app.buttons["Paste and Send Enter"].waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Cancel"])
+        XCTAssertEqual(draft.value as? String, "keep this draft")
+    }
+
+    @MainActor
     func testLivePickerMovesHighlightAndReviewsSelection() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "terminal-choices")
@@ -324,6 +345,25 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDebianInstallRequiresTheReviewedPublishedVersion() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "debian-package-fixture",
+                                    executable: "ruwac")
+        try tapWhenReady(app.buttons["host-ruwac-packages"])
+        try signIn(app, password: fixture.password)
+        let review = app.buttons["Review Installation"]
+        try tapWhenReady(review)
+        let message = app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "v0.6.1")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 8))
+        try tapWhenReady(app.alerts.buttons["Cancel"])
+        let receipt = app.staticTexts["Installed verified RUWAC Debian package 0.6.1-1 (fixture)."]
+        XCTAssertFalse(receipt.exists)
+        try tapWhenReady(review)
+        try tapWhenReady(app.alerts.buttons["Install RUWAC"])
+        XCTAssertTrue(receipt.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
     func testRemotePackageMaintenanceWaitsForExplicitApproval() throws {
         let fixture = try Fixture.read()
         let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "package-fixture",
@@ -353,7 +393,13 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
         try tapWhenReady(draft)
         draft.typeText("unsent window draft")
+        try tapWhenReady(app.buttons["Hide Keyboard"])
         let windows = app.buttons["Windows"]
+        try tapWhenReady(windows)
+        XCTAssertTrue(app.navigationBars["Windows"].waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Cancel"])
+        XCTAssertEqual(draft.value as? String, "unsent window draft")
+        XCTAssertFalse(app.navigationBars["SSH shell window"].exists)
         try tapWhenReady(windows)
         try tapWhenReady(app.buttons["Next Window"])
         XCTAssertTrue(app.navigationBars["SSH shell window"].waitForExistence(timeout: 12))
@@ -363,7 +409,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         XCTAssertEqual(draft.value as? String, "unsent window draft")
         try tapWhenReady(windows)
         try tapWhenReady(app.buttons["New Window"])
-        try tapWhenReady(app.buttons["Open New Window"])
+        try tapWhenReady(app.buttons["approve-window-review"])
         XCTAssertTrue(waitForLabel(app.staticTexts["snapshot-output"], containing: "Reviewed new shell"))
         XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
     }
@@ -381,12 +427,19 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         try tapWhenReady(app.buttons["Keys"])
         try tapWhenReady(app.buttons["Terminal Key Confirmations"])
         let settings = app.navigationBars["Terminal Key Confirmations"]
-        let enterSetting = app.switches["Confirm Enter"]
-        XCTAssertTrue(enterSetting.waitForExistence(timeout: 12))
-        let control = enterSetting.switches.firstMatch
-        if (enterSetting.value as? String) == "1" {
-            if control.exists { try tapWhenReady(control) } else { try tapWhenReady(enterSetting) }
+        func setEnterConfirmation(_ enabled: Bool) throws {
+            let enterSetting = app.switches["Confirm Enter"]
+            XCTAssertTrue(enterSetting.waitForExistence(timeout: 12))
+            let expected = enabled ? "1" : "0"
+            if (enterSetting.value as? String) != expected {
+                let control = enterSetting.switches.firstMatch
+                try tapWhenReady(control.exists ? control : enterSetting)
+                let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected),
+                                                        object: enterSetting)
+                XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
+            }
         }
+        try setEnterConfirmation(false)
         try tapWhenReady(settings.buttons["Done"])
 
         try tapWhenReady(app.buttons["Enter"])
@@ -395,7 +448,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
 
         try tapWhenReady(app.buttons["Keys"])
         try tapWhenReady(app.buttons["Terminal Key Confirmations"])
-        if control.exists { try tapWhenReady(control) } else { try tapWhenReady(enterSetting) }
+        try setEnterConfirmation(true)
         try tapWhenReady(settings.buttons["Done"])
 
         let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
@@ -768,7 +821,7 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
         app.launchEnvironment["RUWAC_UI_TEST_ATTACHMENT"] = attachment
         app.launchEnvironment["RUWAC_UI_TEST_HOST_JSON"] = String(decoding: data, as: UTF8.self)
         app.launch()
-        app.buttons["Import JSON"].tap()
+        try tapWhenReady(app.buttons["Import JSON"])
         let review = app.navigationBars["Review Host Import"]
         try tapWhenReady(review.buttons["Import Hosts"])
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: review)
@@ -850,9 +903,9 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
             XCTFail("SSH password prompt did not appear")
             throw NSError(domain: "Fixture", code: 1)
         }
-        field.tap()
+        try tapWhenReady(field)
         field.typeText(password)
-        app.buttons["ssh-submit-password"].tap()
+        try tapWhenReady(app.buttons["ssh-submit-password"])
     }
 
     @MainActor
@@ -929,6 +982,76 @@ extension SSHDiscoveryNavigationTests {
         try tapWhenReady(app.buttons["Review draft"])
         XCTAssertEqual(draft.value as? String, "unsent disconnected draft")
         XCTAssertTrue(app.buttons["Send to terminal"].isEnabled)
+    }
+
+    @MainActor
+    func testFullscreenWindowsKeepTheSelectedPaneAndReviewShellCreation() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "shell-window")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("unsent fullscreen window draft")
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+
+        let menu = app.buttons["fullscreen-terminal-options"]
+        let output = app.staticTexts["fullscreen-snapshot-output"]
+        try tapWhenReady(menu)
+        try tapWhenReady(app.buttons["Next Window"])
+        XCTAssertTrue(app.staticTexts["SSH shell window"].waitForExistence(timeout: 12))
+        XCTAssertTrue(output.waitForExistence(timeout: 12))
+        try tapWhenReady(menu)
+        try tapWhenReady(app.buttons["Next Window"])
+        try tapWhenReady(app.buttons["Review draft"])
+        XCTAssertEqual(draft.value as? String, "unsent fullscreen window draft")
+        try tapWhenReady(app.buttons["Hide draft"])
+
+        try tapWhenReady(menu)
+        try tapWhenReady(app.buttons["New Window"])
+        try tapWhenReady(app.buttons["cancel-window-review"])
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        try tapWhenReady(menu)
+        try tapWhenReady(app.buttons["New Window"])
+        try tapWhenReady(app.buttons["approve-window-review"])
+        XCTAssertTrue(waitForLabel(output, containing: "Reviewed new shell"))
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
+    func testFullscreenOpensSavedThreadsAndReturnsToTheOriginalDraft() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "threads-ui")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["SSH fixture session"])
+        try tapWhenReady(app.buttons["pane_" + String(repeating: "2", count: 32)])
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("unsent fullscreen thread draft")
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+        try tapWhenReady(app.buttons["fullscreen-terminal-options"])
+        try tapWhenReady(app.buttons["Choose Thread"])
+        XCTAssertTrue(app.navigationBars["Saved Threads"].waitForExistence(timeout: 12))
+
+        let query = app.textFields["Find thread or folder"]
+        try tapWhenReady(query)
+        query.typeText("Codex fixture")
+        try tapWhenReady(app.buttons["thread-search-submit"])
+        let codex = app.descendants(matching: .any)
+            .matching(identifier: "saved-thread-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").firstMatch
+        try tapWhenReady(codex)
+        try tapWhenReady(app.alerts.buttons["Resume Thread"])
+        let resumed = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "snapshot-output", "Resumed fixture output"
+        )).firstMatch
+        XCTAssertTrue(resumed.waitForExistence(timeout: 12))
+        try tapWhenReady(app.buttons["Close"].firstMatch)
+        XCTAssertTrue(waitForLabel(app.staticTexts["fullscreen-snapshot-output"], containing: "SSH running pane output"))
+        try tapWhenReady(app.buttons["Review draft"])
+        XCTAssertEqual(draft.value as? String, "unsent fullscreen thread draft")
     }
 
     @MainActor
@@ -1037,17 +1160,26 @@ extension SSHDiscoveryNavigationTests {
             XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed)
         }
         waitForNextCapture(inline, after: previous)
-        app.buttons["Fullscreen terminal"].tap()
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
         let output = app.staticTexts["fullscreen-snapshot-output"]
         XCTAssertTrue(waitForLabel(output, containing: "Live tick"))
+        let fullscreenMenu = app.buttons["fullscreen-terminal-options"]
+        let paused = app.staticTexts["Auto-refresh paused · Connected"].firstMatch
+        XCTAssertTrue(paused.waitForExistence(timeout: 8))
+        try tapWhenReady(fullscreenMenu)
+        let beforeResuming = output.label
+        try tapWhenReady(app.buttons["Resume automatic refresh"])
+        waitForNextCapture(output, after: beforeResuming)
+        try tapWhenReady(fullscreenMenu)
+        try tapWhenReady(app.buttons["Pause automatic refresh"])
+        XCTAssertTrue(paused.waitForExistence(timeout: 8))
         let scroll = app.scrollViews["fullscreen-snapshot-output-scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 12))
         scroll.swipeDown()
         try tapWhenReady(app.buttons["fullscreen-terminal-options"])
         try tapWhenReady(app.buttons["Follow output"])
         let before = output.label
-        let paused = app.staticTexts["Auto-refresh paused · Connected"].firstMatch
-        XCTAssertTrue(paused.waitForExistence(timeout: 8))
+        XCTAssertTrue(paused.exists)
         let refresh = app.buttons["fullscreen-refresh"]
         XCTAssertTrue(refresh.isEnabled)
         refresh.tap()

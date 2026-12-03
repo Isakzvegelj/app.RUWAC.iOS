@@ -4,6 +4,14 @@ struct RemotePackageStatus: Decodable, Sendable {
     let supported: Bool
     let installed: Bool
     let managed: Bool
+    let debian: DebianPackageRelease?
+    let reason: String?
+}
+
+struct DebianPackageRelease: Codable, Sendable {
+    let tag: String
+    let commit: String
+    let digest: String
 }
 
 struct RemotePackageReceipt: Decodable, Sendable {
@@ -19,6 +27,7 @@ struct PackageReview: Identifiable {
     let id = UUID()
     let verifiedHost: SavedHost
     let operation: PackageReviewOperation
+    var debian: DebianPackageRelease? = nil
 }
 
 enum RemotePackageError: LocalizedError {

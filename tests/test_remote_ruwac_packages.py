@@ -1,3 +1,4 @@
+import hashlib
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import subprocess
@@ -11,6 +12,11 @@ SPEC.loader.exec_module(PACKAGES)
 
 
 class PackageContractTests(unittest.TestCase):
+    def setUp(self):
+        platform_check = patch.object(PACKAGES, 'debian_qualified', return_value=False)
+        platform_check.start()
+        self.addCleanup(platform_check.stop)
+
     def test_inspection_never_enters_the_mutation_lane(self):
         with patch.object(PACKAGES, "default_binary", return_value="/usr/bin/ruwac"), \
                 patch.object(PACKAGES, "distribution_install", return_value=True), \
@@ -57,6 +63,94 @@ class PackageContractTests(unittest.TestCase):
         self.assertIn(["sudo", "-n", "dnf", "-y", "copr", "enable", new], requests)
         self.assertNotIn(["sudo", "-n", "dnf", "copr", "disable", old], requests)
         self.assertTrue(any("ruwac-desktop" in argv and "upgrade" in argv for argv in requests))
+
+
+class DebianPackageContractTests(unittest.TestCase):
+    def setUp(self):
+        self.name = 'ruwac_0.6.1-1_amd64.deb'
+        self.package = b'verified Debian fixture'
+        self.review = {
+            'tag': 'v0.6.1', 'commit': '1' * 40,
+            'digest': hashlib.sha256(self.package).hexdigest(),
+        }
+        self.blobs = {
+            self.name: self.package,
+            self.name + '.sha256': f"{self.review['digest']}  {self.name}\n".encode(),
+            self.name + '.sigstore.json': b'fixture attestation',
+        }
+        self.assets = {file: ('https://github.com/download/' + file, len(data), hashlib.sha256(data).hexdigest())
+                       for file, data in self.blobs.items()}
+
+    def test_review_is_read_only_and_refuses_a_replaced_release(self):
+        with patch.object(PACKAGES, 'debian_requirements', return_value=None), \
+                patch.object(PACKAGES, 'installed_debian_version', return_value=None), \
+                patch.object(PACKAGES, 'latest_debian_release', return_value=(self.review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'require_package_success') as invoke:
+            status = PACKAGES.debian_package_operation('inspect', None, None)
+            self.assertEqual(status['debian'], self.review)
+            changed = dict(self.review, digest='3' * 64)
+            with self.assertRaisesRegex(RuntimeError, 'published RUWAC package changed'):
+                PACKAGES.debian_package_operation('install', changed, None)
+            invoke.assert_not_called()
+
+    def test_install_checks_provenance_and_metadata_before_apt(self):
+        executed = []
+
+        def invoke(argv, message, timeout):
+            executed.append(argv)
+            if argv[0].endswith('dpkg-deb'):
+                field = {'Package': 'ruwac', 'Version': '0.6.1-1', 'Architecture': 'amd64'}[argv[-1]]
+                return subprocess.CompletedProcess(argv, 0, field.encode(), b'')
+            return subprocess.CompletedProcess(argv, 0, b'', b'')
+
+        with patch.object(PACKAGES, 'debian_requirements', return_value=None), \
+                patch.object(PACKAGES, 'installed_debian_version', side_effect=[None, None, '0.6.1-1']), \
+                patch.object(PACKAGES, 'default_binary', return_value=None), \
+                patch.object(PACKAGES, 'latest_debian_release', return_value=(self.review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'release_bytes', side_effect=lambda url, limit: self.blobs[url.rsplit('/', 1)[-1]]), \
+                patch.object(PACKAGES.shutil, 'which', return_value='/usr/bin/gh'), \
+                patch.object(PACKAGES.os, 'geteuid', return_value=1000), \
+                patch.object(PACKAGES, 'require_package_success', side_effect=invoke):
+            receipt = PACKAGES.debian_package_operation('install', self.review, None)
+        self.assertTrue(receipt['changed'])
+        self.assertEqual(executed[0][:3], ['/usr/bin/gh', 'attestation', 'verify'])
+        self.assertIn(self.review['commit'], executed[0])
+        self.assertIn('refs/tags/v0.6.1', executed[0])
+        self.assertIn('--deny-self-hosted-runners', executed[0])
+        self.assertEqual([argv[-1] for argv in executed[1:4]], ['Package', 'Version', 'Architecture'])
+        self.assertEqual(executed[4][:6], ['/usr/bin/sudo', '-n', '--', '/usr/bin/apt-get', '-y', '--no-install-recommends'])
+        self.assertEqual(executed[4][-2], 'install')
+
+    def test_maintenance_refuses_a_downgrade_before_downloading(self):
+        comparison = subprocess.CompletedProcess(['dpkg'], 0, b'', b'')
+        with patch.object(PACKAGES, 'debian_requirements', return_value=None), \
+                patch.object(PACKAGES, 'installed_debian_version', return_value='0.6.2-1'), \
+                patch.object(PACKAGES, 'latest_debian_release', return_value=(self.review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'package_run', return_value=comparison), \
+                patch.object(PACKAGES, 'release_bytes') as download:
+            with self.assertRaisesRegex(RuntimeError, 'newer RUWAC package'):
+                PACKAGES.debian_package_operation('maintain', self.review, '/usr/bin/ruwac')
+            download.assert_not_called()
+
+    def test_bad_release_digest_and_provenance_never_reach_apt(self):
+        with patch.object(PACKAGES, 'debian_requirements', return_value=None), \
+                patch.object(PACKAGES, 'installed_debian_version', return_value=None), \
+                patch.object(PACKAGES, 'latest_debian_release', return_value=(self.review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'release_bytes', return_value=b'wrong bytes'), \
+                patch.object(PACKAGES, 'require_package_success') as invoke:
+            with self.assertRaisesRegex(RuntimeError, 'failed its GitHub checksum'):
+                PACKAGES.debian_package_operation('install', self.review, None)
+            invoke.assert_not_called()
+        with patch.object(PACKAGES, 'debian_requirements', return_value=None), \
+                patch.object(PACKAGES, 'installed_debian_version', return_value=None), \
+                patch.object(PACKAGES, 'latest_debian_release', return_value=(self.review, self.name, self.assets)), \
+                patch.object(PACKAGES, 'release_bytes', side_effect=lambda url, limit: self.blobs[url.rsplit('/', 1)[-1]]), \
+                patch.object(PACKAGES.shutil, 'which', return_value='/usr/bin/gh'), \
+                patch.object(PACKAGES, 'require_package_success', side_effect=RuntimeError('provenance denied')) as invoke:
+            with self.assertRaisesRegex(RuntimeError, 'provenance denied'):
+                PACKAGES.debian_package_operation('install', self.review, None)
+            invoke.assert_called_once()
+            self.assertEqual(invoke.call_args.args[0][:3], ['/usr/bin/gh', 'attestation', 'verify'])
 
 
 if __name__ == "__main__":

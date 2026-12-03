@@ -99,11 +99,16 @@ private struct SavedTerminalPaneView: View {
     @State private var fullscreenDraft = false
     @State private var passwordPrompt = false
     @State private var showingThreads = false
+    @State private var restoreFullscreenAfterThreads = false
     @State private var showingSessions = false
     @State private var selectedSessionTerminal: SavedTerminalDestination?
     @State private var returningToFullscreen = false
+    @State private var showingWindows = false
+    @State private var chosenWindowAction: WindowAction?
     @State private var confirmingWindow = false
+    @State private var approvedWindow = false
     @State private var windowRequest: WindowRequest?
+    @State private var navigationAfterFullscreen: FullscreenNavigation?
     @State private var windowNote: String?
     @State private var didStart = false
     @State private var failure: String?
@@ -111,6 +116,8 @@ private struct SavedTerminalPaneView: View {
     @State private var proposed: ProposedInput?
     @State private var confirming = false
     @State private var reviewingImageSend = false
+    @State private var showingKeys = false
+    @State private var keyAction: TerminalKeyAction?
     @State private var showingKeyPreferences = false
     @AppStorage(TerminalKeyPreferences.storageKey) private var confirmedKeys = TerminalKeyPreferences.defaults
     @State private var pending: PendingInput?
@@ -131,6 +138,7 @@ private struct SavedTerminalPaneView: View {
         let target: TerminalJob
         var picker: TerminalPickerInput?
         var image: PaneImageReview?
+        var preserveDraft = false
     }
 
     private struct PendingInput: Identifiable {
@@ -139,6 +147,18 @@ private struct SavedTerminalPaneView: View {
         let transport: SavedSSHTransport
         let socket: String
     }
+
+    private enum FullscreenNavigation {
+        case threads
+        case window(SavedTerminalDestination)
+    }
+
+    private enum TerminalKeyAction {
+        case preferences
+        case input(TerminalInput, TerminalJob, SavedSSHTransport, preserveDraft: Bool)
+    }
+
+    private enum WindowAction { case next, review }
 
     private struct WindowRequest: Identifiable {
         enum Kind { case next, shell }
@@ -150,10 +170,12 @@ private struct SavedTerminalPaneView: View {
 
     private var canChangeConnection: Bool {
         pending == nil && windowRequest == nil &&
-        !confirming && !reviewingImageSend && !passwordPrompt && tabActive && scenePhase == .active
+        !confirming && !reviewingImageSend && !passwordPrompt && !showingKeys && tabActive && scenePhase == .active
     }
 
     private var canPickSession: Bool { transport != nil && canChangeConnection }
+
+    private var canChooseWindow: Bool { canPickSession && memory.observedHost?.socket.isEmpty == false }
 
     private var inputEnabled: Bool {
         transport != nil && job?.acceptsInput == true && failure == nil &&
@@ -184,11 +206,7 @@ private struct SavedTerminalPaneView: View {
             }
             if showsThreads {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Threads", systemImage: "list.bullet.rectangle") {
-                        suspendDictation()
-                        drafting = false
-                        showingThreads = true
-                    }
+                    Button("Threads", systemImage: "list.bullet.rectangle", action: showThreads)
                         .disabled(pending != nil || passwordPrompt)
                 }
             }
@@ -220,6 +238,8 @@ private struct SavedTerminalPaneView: View {
                 suspendDictation()
             }
             if phase == .background {
+                closeWindows()
+                closeTerminalKeys()
                 passwordPrompt = false
                 access.disconnect()
                 transport = nil
@@ -227,10 +247,16 @@ private struct SavedTerminalPaneView: View {
                 checkedOutputAvailable = false
                 fullscreenDestination = nil
                 returningToFullscreen = false
+                restoreFullscreenAfterThreads = false
+                navigationAfterFullscreen = nil
+                confirmingWindow = false
+                approvedWindow = false
             }
         }
         .onChange(of: tabActive) { _, active in
             if !active {
+                closeWindows()
+                closeTerminalKeys()
                 suspendDictation()
                 drafting = false
                 fullscreen = false
@@ -239,12 +265,15 @@ private struct SavedTerminalPaneView: View {
                 selectedSessionTerminal = nil
                 showingSessions = false
                 showingThreads = false
+                restoreFullscreenAfterThreads = false
+                navigationAfterFullscreen = nil
                 job = nil
                 checkedOutputAvailable = false
                 passwordPrompt = false
                 confirming = false
                 reviewingImageSend = false
                 confirmingWindow = false
+                approvedWindow = false
                 proposed = nil
             }
         }
@@ -258,21 +287,23 @@ private struct SavedTerminalPaneView: View {
             }
         }
         .sheet(isPresented: $showingSessions, onDismiss: finishSessions) { sessionsPicker }
-        .sheet(isPresented: $showingThreads) {
+        .sheet(isPresented: $showingThreads, onDismiss: finishThreads) {
             SavedThreadsView(host: host, workspace: workspace, tabActions: tabActions)
         }
-        .alert("Open a new shell window?", isPresented: $confirmingWindow) {
-            Button("Open New Window") { requestWindow(.shell) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Open a blank window in \(session.name) on \(host.login). The current terminal and its draft stay open.")
-        }
-        .confirmationDialog(confirmationPrompt, isPresented: presentation($confirming, inFullscreen: false),
-                            titleVisibility: .visible) {
-            Button(confirmationTitle, action: confirmSend)
-            Button("Cancel", role: .cancel) { proposed = nil }
-        } message: {
-            Text(verbatim: confirmationDetails)
+        .sheet(isPresented: $showingWindows, onDismiss: finishWindows) {
+            NavigationStack {
+                List {
+                    windowActions { action in
+                        chosenWindowAction = action
+                        showingWindows = false
+                    }
+                }
+                .navigationTitle("Windows")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: closeWindows) }
+                }
+            }
         }
         .onChange(of: fullscreen) { _, enabled in
             drafting = false
@@ -310,8 +341,55 @@ private struct SavedTerminalPaneView: View {
                              fullscreen: $fullscreen, following: $memory.following,
                              refresh: refresh, statusOverride: outputStatus, canFollow: true,
                              canRefreshFullscreen: transport != nil, openSessions: openSessionsAction,
-                             disconnectSSH: disconnectAction) { inFullscreen in
+                             disconnectSSH: disconnectAction, onDismissFullscreen: finishFullscreenNavigation,
+                             readingPaused: showingThreads || confirmingWindow) { perform in
+            fullscreenTerminalActions(perform)
+        } footer: { inFullscreen in
             terminalFooter(inFullscreen: inFullscreen)
+        }
+    }
+
+    @ViewBuilder private func fullscreenTerminalActions(_ perform: @escaping (@escaping () -> Void) -> Void) -> some View {
+        if showsThreads {
+            Button("Choose Thread", systemImage: "list.bullet.rectangle") { perform(showThreads) }
+                .disabled(!canPickSession)
+        }
+        windowActions { action in perform { applyWindowAction(action) } }
+        if memory.snapshot?.ended == false {
+            Button(memory.live ? "Pause automatic refresh" : "Resume automatic refresh", systemImage: "arrow.clockwise") {
+                perform {
+                    guard canPickSession else { return }
+                    memory.live.toggle()
+                    refresh()
+                }
+            }
+            .disabled(!canPickSession)
+        }
+    }
+
+    @ViewBuilder private func windowActions(_ choose: @escaping (WindowAction) -> Void) -> some View {
+        Button("Next Window") { choose(.next) }
+            .disabled(!canChooseWindow)
+        Button("New Window") { choose(.review) }
+            .disabled(!canChooseWindow || memory.unconfirmedWindow)
+    }
+
+    private func closeWindows() {
+        chosenWindowAction = nil
+        showingWindows = false
+    }
+
+    private func finishWindows() {
+        let action = chosenWindowAction
+        chosenWindowAction = nil
+        if let action { applyWindowAction(action) }
+    }
+
+    private func applyWindowAction(_ action: WindowAction) {
+        guard canChooseWindow else { return }
+        switch action {
+        case .next: requestWindow(.next)
+        case .review: reviewWindow()
         }
     }
 
@@ -463,9 +541,19 @@ private struct SavedTerminalPaneView: View {
         .sheet(isPresented: presentation($passwordPrompt, inFullscreen: inFullscreen)) {
             SSHPasswordSheet(host: host, connect: connect)
         }
+        .sheet(isPresented: presentation($confirmingWindow, inFullscreen: inFullscreen), onDismiss: finishWindowReview) {
+            windowReview
+        }
+        .sheet(isPresented: presentation($confirming, inFullscreen: inFullscreen),
+               onDismiss: { proposed = nil }) {
+            terminalInputReview(forImage: false)
+        }
         .sheet(isPresented: presentation($reviewingImageSend, inFullscreen: inFullscreen),
                onDismiss: { proposed = nil }) {
             terminalInputReview(forImage: true)
+        }
+        .sheet(isPresented: presentation($showingKeys, inFullscreen: inFullscreen), onDismiss: finishTerminalKeyAction) {
+            terminalKeySheet
         }
         .sheet(isPresented: presentation($showingKeyPreferences, inFullscreen: inFullscreen)) {
             NavigationStack { TerminalKeyPreferences() }
@@ -483,6 +571,49 @@ private struct SavedTerminalPaneView: View {
                 ContentUnavailableView("Reconnect to Attach an Image", systemImage: "network.slash")
             }
         }
+    }
+
+    private var windowConfirmationMessage: String {
+        "Open a blank window in \(session.name) on \(host.login). The current terminal and its draft stay open."
+    }
+
+    private var windowReview: some View {
+        NavigationStack {
+            ScrollView {
+                Text(windowConfirmationMessage)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("New Window")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { confirmingWindow = false }
+                        .accessibilityIdentifier("cancel-window-review")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Open New Window") {
+                        approvedWindow = true
+                        confirmingWindow = false
+                    }
+                    .disabled(!canPickSession || memory.unconfirmedWindow)
+                    .accessibilityIdentifier("approve-window-review")
+                }
+            }
+        }
+    }
+
+    private func reviewWindow() {
+        suspendDictation()
+        drafting = false
+        confirmingWindow = true
+    }
+
+    private func finishWindowReview() {
+        let approved = approvedWindow
+        approvedWindow = false
+        guard approved, tabActive, scenePhase == .active else { return }
+        requestWindow(.shell)
     }
 
     private func terminalInputReview(forImage: Bool) -> some View {
@@ -531,10 +662,6 @@ private struct SavedTerminalPaneView: View {
     @ViewBuilder private func terminalFooter(inFullscreen: Bool) -> some View {
         if inFullscreen {
             terminalSheets(controls(inFullscreen: true), inFullscreen: true)
-                .sheet(isPresented: presentation($confirming, inFullscreen: true),
-                       onDismiss: { proposed = nil }) {
-                    terminalInputReview(forImage: false)
-                }
         } else {
             controls(inFullscreen: false)
         }
@@ -561,13 +688,9 @@ private struct SavedTerminalPaneView: View {
             }
             if !inFullscreen {
                 HStack {
-                    Menu("Windows", systemImage: "rectangle.on.rectangle") {
-                        Button("Next Window") { requestWindow(.next) }
-                        Button("New Window") { confirmingWindow = true }
-                            .disabled(memory.unconfirmedWindow)
-                    }
-                    .labelStyle(.iconOnly)
-                    .disabled(!canPickSession || memory.observedHost?.socket.isEmpty != false)
+                    Button("Windows", systemImage: "rectangle.on.rectangle") { showingWindows = true }
+                        .labelStyle(.iconOnly)
+                        .disabled(!canChooseWindow)
                     Button("Sessions", systemImage: "rectangle.stack") { showSessions() }
                         .disabled(!canPickSession)
                         .accessibilityIdentifier("terminal-sessions")
@@ -613,6 +736,11 @@ private struct SavedTerminalPaneView: View {
                         .autocorrectionDisabled()
                         .disabled(pending != nil)
                         .accessibilityIdentifier("terminal-draft")
+                    if !inFullscreen && drafting {
+                        Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") {
+                            drafting = false
+                        }
+                    }
                     dictationControls
                     if let image = memory.reviewedImage?.image {
                         HStack {
@@ -642,27 +770,10 @@ private struct SavedTerminalPaneView: View {
                         }
                             .labelStyle(.iconOnly)
                             .disabled(!inputEnabled || memory.observedHost?.socket.isEmpty != false)
-                        Menu("Keys") {
-                            Button("Terminal Key Confirmations") { showingKeyPreferences = true }
-                            Button("Paste without Enter") { propose(.text(memory.draft, sendEnter: false)) }
-                                .disabled(!inputEnabled || TerminalInput.bracketed(memory.draft) == nil)
-                            Section("Terminal keys") {
-                                ForEach(TerminalKey.allCases.filter { $0 != .enter && ($0 != .ctrlS || isClaude) }) { key in
-                                    Button(key == .help ? "? · Agent help" : key.label) { propose(.key(key)) }
-                                        .disabled(!inputEnabled)
-                                }
-                            }
-                            if isClaude || agentName?.contains("codex") == true {
-                                Section(isClaude ? "Claude Code commands" : "Codex commands") {
-                                    ForEach(isClaude ? ["/status", "/usage", "/model", "/effort"] : ["/status", "/model"],
-                                            id: \.self) { command in
-                                        Button(command) { propose(.text(command)) }
-                                            .disabled(!inputEnabled)
-                                    }
-                                }
-                            }
+                        Button("Keys") {
+                            drafting = false
+                            showingKeys = true
                         }
-                        .menuOrder(.fixed)
                         if pending != nil { ProgressView() }
                     }
                 }
@@ -672,6 +783,100 @@ private struct SavedTerminalPaneView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial)
+    }
+
+    private var terminalKeySheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button("Terminal Key Confirmations") {
+                        keyAction = .preferences
+                        showingKeys = false
+                    }
+                    Button("Paste without Enter") { selectTerminalInput(.text(memory.draft, sendEnter: false)) }
+                        .disabled(!inputEnabled || TerminalInput.bracketed(memory.draft) == nil)
+                }
+                Section("Terminal keys") {
+                    ForEach(TerminalKey.allCases.filter { $0 != .enter && ($0 != .ctrlS || isClaude) }) { key in
+                        Button(key == .help ? "? · Agent help" : key.label) { selectTerminalInput(.key(key)) }
+                            .disabled(!inputEnabled)
+                    }
+                }
+                Section(isClaude ? "Claude Code commands" : agentName?.contains("codex") == true ? "Codex commands" : "Agent commands") {
+                    ForEach(agentCommands, id: \.text) { command in
+                        Button {
+                            selectTerminalInput(.text(command.text), preserveDraft: true)
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: command.text).font(.body.monospaced())
+                                Text(command.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityLabel(Text(verbatim: command.text))
+                        .disabled(!inputEnabled)
+                    }
+                }
+            }
+            .navigationTitle("Terminal Keys")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done", action: closeTerminalKeys) }
+            }
+        }
+    }
+
+    private var agentCommands: [(text: String, detail: LocalizedStringKey)] {
+        let codex = agentName?.contains("codex") == true
+        var commands: [(String, LocalizedStringKey)] = [("/status", "Session, model and limits")]
+        if !codex { commands.append(("/usage", "Claude Code plan usage limits")) }
+        commands.append(("/model", "Choose model"))
+        if !codex { commands.append(("/effort", "Claude Code reasoning effort")) }
+        if codex || isClaude { commands.append(("/voice", "Voice on the connected machine")) }
+        return commands
+    }
+
+    private func selectTerminalInput(_ input: TerminalInput, preserveDraft: Bool = false) {
+        guard inputEnabled, let job, let transport else { return }
+        keyAction = .input(input, job, transport, preserveDraft: preserveDraft)
+        showingKeys = false
+    }
+
+    private func finishTerminalKeyAction() {
+        let action = keyAction
+        keyAction = nil
+        guard tabActive, scenePhase == .active else { return }
+        switch action {
+        case .preferences:
+            showingKeyPreferences = true
+        case .input(let input, let target, let connection, let preserveDraft):
+            guard job == target, transport === connection else { return }
+            propose(input, preserveDraft: preserveDraft)
+        case nil:
+            break
+        }
+    }
+
+    private func closeTerminalKeys() {
+        keyAction = nil
+        showingKeys = false
+    }
+
+    private func showThreads() {
+        suspendDictation()
+        drafting = false
+        if fullscreen {
+            navigationAfterFullscreen = .threads
+            fullscreen = false
+        } else {
+            showingThreads = true
+        }
+    }
+
+    private func finishThreads() {
+        guard restoreFullscreenAfterThreads else { return }
+        restoreFullscreenAfterThreads = false
+        guard tabActive, scenePhase == .active else { return }
+        fullscreenDestination = SavedTerminalDestination(session: session, terminal: terminal).id
     }
 
     private func showSessions(returnToFullscreen: Bool = false) {
@@ -756,20 +961,45 @@ private struct SavedTerminalPaneView: View {
                     return
                 }
                 try Task.checkCancellation()
-                selectTerminal(.init(session: session, terminal: TerminalSelection(pane: pane, title: title)))
+                showWindow(pane, title: title, responseTo: request)
             case .shell:
                 let client = RuwacClient(transport: try request.connection.shellWindowTransport(on: request.route))
                 memory.unconfirmedWindow = true
                 let pane = try await client.createShellWindow(in: session, from: terminal.pane, operation: request.id)
                 try Task.checkCancellation()
                 memory.unconfirmedWindow = false
-                selectTerminal(.init(session: session, terminal: TerminalSelection(pane: pane, title: "New Shell")))
+                showWindow(pane, title: "New Shell", responseTo: request)
             }
         } catch {
             if let error = error as? WindowNavigationError, case .changed = error {
                 memory.unconfirmedWindow = false
             }
             if !Task.isCancelled { windowNote = error.localizedDescription }
+        }
+    }
+
+    private func showWindow(_ pane: RuwacPane, title: String, responseTo request: WindowRequest) {
+        guard transport === request.connection, tabActive, scenePhase == .active else { return }
+        let destination = SavedTerminalDestination(session: session, terminal: TerminalSelection(pane: pane, title: title))
+        if fullscreen {
+            navigationAfterFullscreen = .window(destination)
+            fullscreen = false
+        } else {
+            selectTerminal(destination)
+        }
+    }
+
+    private func finishFullscreenNavigation() {
+        let navigation = navigationAfterFullscreen
+        navigationAfterFullscreen = nil
+        guard let navigation, tabActive, scenePhase == .active else { return }
+        switch navigation {
+        case .threads:
+            restoreFullscreenAfterThreads = true
+            showingThreads = true
+        case .window(let destination):
+            fullscreenDestination = destination.id
+            selectTerminal(destination)
         }
     }
 
@@ -902,9 +1132,9 @@ private struct SavedTerminalPaneView: View {
         }
     }
 
-    private func propose(_ input: TerminalInput, picker: TerminalPickerInput? = nil) {
+    private func propose(_ input: TerminalInput, picker: TerminalPickerInput? = nil, preserveDraft: Bool = false) {
         guard inputEnabled, let job else { return }
-        proposed = ProposedInput(input: input, target: job, picker: picker)
+        proposed = ProposedInput(input: input, target: job, picker: picker, preserveDraft: preserveDraft)
         if case .key(let key) = input, picker?.key != .enter, !TerminalKeyPreferences.keys(in: confirmedKeys).contains(key) {
             confirmSend()
         } else {
@@ -974,7 +1204,10 @@ private struct SavedTerminalPaneView: View {
             } else {
                 try await client.submit(action.proposal.input, to: action.proposal.target, session: session, pane: terminal.pane)
             }
-            if let sent = action.proposal.input.draft, sent.utf8.elementsEqual(memory.draft.utf8) { memory.draft = "" }
+            if !action.proposal.preserveDraft, let sent = action.proposal.input.draft,
+               sent.utf8.elementsEqual(memory.draft.utf8) {
+                memory.draft = ""
+            }
             if let marker { try deliveryJournal.clear(marker) }
             if transport != nil { refresh() }
         } catch let error as TerminalDeliveryJournal.Failure {

@@ -167,7 +167,7 @@ class Fixture(paramiko.ServerInterface):
         if separator and not re.fullmatch(r"[a-fA-F0-9]{32}", run_id):
             self.audit("password", username=username, accepted=False)
             return paramiko.AUTH_FAILED
-        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch", "shell-window", "package-fixture"} | INTERACTIVE | IMAGE_USERS | DAEMON_START_USERS | FIRST_SESSION_USERS
+        allowed = username in {USERNAME, "refresh-ui", "picker-ui", "wrong-pin", "oversized", "wrong-id", "legacy", "wrong-pane", "connection-scope", "picker-launch", "shell-window", "package-fixture", "debian-package-fixture"} | INTERACTIVE | IMAGE_USERS | DAEMON_START_USERS | FIRST_SESSION_USERS
         if username == PHONE_KEY_ACCOUNT:
             allowed = self.key_home is not None
         if username == "live-paste":
@@ -205,7 +205,7 @@ class Fixture(paramiko.ServerInterface):
         is_thread_command = thread_fixture is not None and command == thread_fixture.command
         event_id = relay_request(command, SOCKET) if self.username == "output-events" and command != COMMAND else None
         key_command = command if self.username == PHONE_KEY_ACCOUNT and command in {PHONE_KEY_ENROLL, PHONE_KEY_VERIFY} else None
-        package_command = self.username == "package-fixture" and command == PACKAGE_COMMAND
+        package_command = self.username in {"package-fixture", "debian-package-fixture"} and command == PACKAGE_COMMAND
         first_session = self.username in FIRST_SESSION_USERS and command == FIRST_SESSION_COMMAND
         status_command = DAEMON_DEFAULT_STATUS if self.username == "daemon-default-start-ui" else DAEMON_STATUS_COMMAND
         daemon_command = command if self.username in DAEMON_START_USERS and command in {status_command, DAEMON_START_COMMAND} else None
@@ -563,13 +563,23 @@ def serve_channel(channel, fixture, audit):
                 return
             if package_command:
                 package = json.loads(body)
-                assert set(package) == {"id", "operation"} and str(uuid.UUID(package["id"])) == package["id"]
+                assert str(uuid.UUID(package["id"])) == package["id"]
                 operation = package["operation"]
-                assert operation in {"inspect", "maintain"}
+                if fixture.username == "debian-package-fixture":
+                    approved = {"tag": "v0.6.1", "commit": "1" * 40, "digest": "2" * 64}
+                    if operation == "inspect":
+                        assert set(package) == {"id", "operation"}
+                        result = {"supported": True, "installed": False, "managed": False, "debian": approved}
+                    else:
+                        assert operation == "install" and set(package) == {"id", "operation", "debian"}
+                        assert package["debian"] == approved
+                        result = {"status": "Installed verified RUWAC Debian package 0.6.1-1 (fixture).", "changed": True}
+                else:
+                    assert set(package) == {"id", "operation"} and operation in {"inspect", "maintain"}
+                    result = {"supported": True, "installed": True, "managed": True} if operation == "inspect" else {
+                        "status": "RUWAC packages are current (fixture).", "changed": False
+                    }
                 audit("package_request", username=fixture.username, operation=operation)
-                result = {"supported": True, "installed": True, "managed": True} if operation == "inspect" else {
-                    "status": "RUWAC packages are current (fixture).", "changed": False
-                }
                 channel.sendall(json.dumps({"id": package["id"], "result": result}).encode() + b"\n")
                 channel.send_exit_status(0)
                 return

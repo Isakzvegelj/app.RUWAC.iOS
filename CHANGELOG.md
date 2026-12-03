@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.2.17i7 - 2026-12-03 - ios
+- Review terminal input and provider shortcuts in native sheets. Switch fullscreen or ordinary terminal windows and open saved threads while keeping each pane draft.
+- Verify the reviewed Debian release artifact and workflow attestation before installing or updating RUWAC with APT.
+
 ## v0.2.17i6 - 2026-12-03 - ios
 - Review the exact SSH account and socket before starting an installed RUWAC daemon. Open an available terminal using Android’s existing-session preference. On an empty engine, review opening the first Codex session. An existing session takes precedence.
 

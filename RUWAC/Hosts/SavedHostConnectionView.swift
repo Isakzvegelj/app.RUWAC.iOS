@@ -504,12 +504,17 @@ struct SSHPasswordSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
     @State private var rememberPassword = false
+    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         NavigationStack {
             Form {
                 Text(verbatim: host.login)
                 SecureField("SSH password", text: $password)
+                    .focused($passwordFocused)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { passwordFocused = true })
                     .accessibilityIdentifier("ssh-password")
                 Text(explanation)
                     .foregroundStyle(.secondary)

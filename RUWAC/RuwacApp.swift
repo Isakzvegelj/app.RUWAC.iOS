@@ -111,6 +111,8 @@ private struct SnapshotView: View {
             SnapshotPresentation(title: terminal.title, snapshot: snapshot, isDemo: true, colors: $colors,
                                  fullscreen: $fullscreen, following: $following, refresh: refresh) { _ in
                 EmptyView()
+            } footer: { _ in
+                EmptyView()
             }
         }
         .navigationTitle(terminal.title)
@@ -118,7 +120,7 @@ private struct SnapshotView: View {
     }
 }
 
-struct SnapshotPresentation<Footer: View>: View {
+struct SnapshotPresentation<FullscreenActions: View, Footer: View>: View {
     let title: String
     let snapshot: PaneSnapshot
     let isDemo: Bool
@@ -131,12 +133,17 @@ struct SnapshotPresentation<Footer: View>: View {
     var canRefreshFullscreen = true
     var openSessions: (() -> Void)? = nil
     var disconnectSSH: (() -> Void)? = nil
+    var onDismissFullscreen: () -> Void = {}
+    var readingPaused = false
+    @ViewBuilder let fullscreenActions: (@escaping (@escaping () -> Void) -> Void) -> FullscreenActions
     @ViewBuilder let footer: (Bool) -> Footer
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.connectionTabActive) private var tabActive
     @State private var reader = PaneReadAloud()
     @State private var openSessionsAfterFullscreen = false
+    @State private var showingFullscreenOptions = false
+    @State private var selectedFullscreenOption: (() -> Void)?
 
     private var status: LocalizedStringKey {
         if snapshot.ended { return "Saved output · Read-only" }
@@ -159,11 +166,20 @@ struct SnapshotPresentation<Footer: View>: View {
         }
         .onDisappear { reader.stop() }
         .onChange(of: tabActive) { _, active in
-            if !active { reader.stop() }
+            if !active {
+                reader.stop()
+                clearFullscreenOptions()
+            }
         }
         .onChange(of: snapshot.pane) { _, _ in reader.stop() }
+        .onChange(of: readingPaused) { _, paused in
+            if paused { reader.stop() }
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { reader.stop() }
+            if phase != .active {
+                reader.stop()
+                clearFullscreenOptions()
+            }
         }
         .accessibilityHidden(fullscreen)
         .toolbar {
@@ -175,7 +191,7 @@ struct SnapshotPresentation<Footer: View>: View {
                     Label("Fullscreen terminal", systemImage: "arrow.up.left.and.arrow.down.right")
                 }
                 Menu {
-                    terminalOptions(output)
+                    terminalOptions(output) { action in action() }
                 } label: {
                     Label("Terminal options", systemImage: "ellipsis.circle")
                 }
@@ -183,9 +199,12 @@ struct SnapshotPresentation<Footer: View>: View {
             }
         }
         .fullScreenCover(isPresented: $fullscreen, onDismiss: {
-            guard openSessionsAfterFullscreen else { return }
-            openSessionsAfterFullscreen = false
-            openSessions?()
+            clearFullscreenOptions()
+            onDismissFullscreen()
+            if openSessionsAfterFullscreen {
+                openSessionsAfterFullscreen = false
+                openSessions?()
+            }
         }) {
             NavigationStack {
                 SnapshotOutputView(output: output, colors: colors, identifier: "fullscreen-snapshot-output",
@@ -207,22 +226,59 @@ struct SnapshotPresentation<Footer: View>: View {
                             refreshButton(refresh)
                                 .accessibilityIdentifier("fullscreen-refresh")
                                 .disabled(!canRefreshFullscreen)
-                            Menu {
-                                if openSessions != nil {
-                                    Button("Sessions", systemImage: "rectangle.stack") {
-                                        openSessionsAfterFullscreen = true
-                                        fullscreen = false
-                                    }
-                                }
-                                terminalOptions(output)
-                            } label: {
-                                Label("Terminal options", systemImage: "ellipsis.circle")
+                            Button("Terminal options", systemImage: "ellipsis.circle") {
+                                showingFullscreenOptions = true
                             }
+                            .labelStyle(.iconOnly)
                             .accessibilityIdentifier("fullscreen-terminal-options")
+                        }
+                    }
+                    .sheet(isPresented: $showingFullscreenOptions, onDismiss: finishFullscreenOption) {
+                        NavigationStack {
+                            Form {
+                                Section {
+                                    if openSessions != nil {
+                                        Button("Sessions", systemImage: "rectangle.stack") {
+                                            selectFullscreenOption {
+                                                openSessionsAfterFullscreen = true
+                                                fullscreen = false
+                                            }
+                                        }
+                                    }
+                                    fullscreenActions(selectFullscreenOption)
+                                }
+                                Section {
+                                    terminalOptions(output, perform: selectFullscreenOption)
+                                }
+                            }
+                            .navigationTitle("Terminal Options")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Done", action: clearFullscreenOptions)
+                                }
+                            }
                         }
                     }
             }
         }
+    }
+
+    private func selectFullscreenOption(_ option: @escaping () -> Void) {
+        selectedFullscreenOption = option
+        showingFullscreenOptions = false
+    }
+
+    private func finishFullscreenOption() {
+        let option = selectedFullscreenOption
+        selectedFullscreenOption = nil
+        guard fullscreen, tabActive, scenePhase == .active else { return }
+        option?()
+    }
+
+    private func clearFullscreenOptions() {
+        selectedFullscreenOption = nil
+        showingFullscreenOptions = false
     }
 
     private var followsLatest: Bool { canFollow && following && !snapshot.ended }
@@ -230,24 +286,27 @@ struct SnapshotPresentation<Footer: View>: View {
         if followsLatest { following = false }
     }
 
-    @ViewBuilder private func terminalOptions(_ output: TerminalOutput) -> some View {
+    @ViewBuilder private func terminalOptions(_ output: TerminalOutput,
+                                               perform: @escaping (@escaping () -> Void) -> Void) -> some View {
         if reader.isReading {
-            Button("Stop reading", systemImage: "stop.fill") { reader.stop() }
+            Button("Stop reading", systemImage: "stop.fill") { perform { reader.stop() } }
         } else {
             let excerpt = output.speechExcerpt
             Button("Read recent output", systemImage: "speaker.wave.2") {
-                if tabActive && scenePhase == .active { reader.read(excerpt) }
+                perform {
+                    if tabActive && scenePhase == .active { reader.read(excerpt) }
+                }
             }
             .disabled(excerpt.isEmpty || !tabActive || scenePhase != .active)
         }
         if let disconnectSSH {
-            Button("Disconnect SSH", systemImage: "link.badge.minus", action: disconnectSSH)
+            Button("Disconnect SSH", systemImage: "link.badge.minus") { perform(disconnectSSH) }
         }
         Button(colors ? "Turn terminal colors off" : "Turn terminal colors on") {
-            colors.toggle()
+            perform { colors.toggle() }
         }
         if canFollow && !snapshot.ended {
-            Button(following ? "Pause following output" : "Follow output") { following.toggle() }
+            Button(following ? "Pause following output" : "Follow output") { perform { following.toggle() } }
         }
     }
 }

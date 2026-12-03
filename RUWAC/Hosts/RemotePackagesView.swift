@@ -28,7 +28,7 @@ struct RemotePackagesView: View {
 
     var body: some View {
         SavedHostRead(host: host, access: access, title: "RUWAC Packages", loadTitle: "Check Host Packages",
-                      loadingTitle: "Checking Fedora Packages…", failureTitle: "Couldn’t Check Packages",
+                      loadingTitle: "Checking Host Packages…", failureTitle: "Couldn’t Check Packages",
                       loadValue: { connection in
                           Checked(status: try await connection.inspectRemotePackages(), connection: connection)
                       }) { checked, refresh in
@@ -39,17 +39,24 @@ struct RemotePackagesView: View {
                 }
                 Section("Package Status") {
                     if checked.status.supported {
-                        Text(checked.status.managed ? "Managed by Fedora packages" :
-                                (checked.status.installed ? "RUWAC is installed" : "RUWAC is missing"))
+                        if let release = checked.status.debian {
+                            LabeledContent("Debian release", value: release.tag)
+                            Text(checked.status.installed ? "Managed by Debian packages" : "RUWAC is missing")
+                        } else {
+                            Text(checked.status.managed ? "Managed by Fedora packages" :
+                                    (checked.status.installed ? "RUWAC is installed" : "RUWAC is missing"))
+                        }
                         let operation: PackageReviewOperation = checked.status.installed ? .maintain : .install
                         Button(checked.status.installed ? "Review Package Maintenance" : "Review Installation") {
-                            reviewed = Pending(review: PackageReview(verifiedHost: host, operation: operation),
+                            reviewed = Pending(review: PackageReview(verifiedHost: host, operation: operation, debian: checked.status.debian),
                                                connection: checked.connection)
                             confirming = true
                         }
                         .disabled(active != nil || recheckRequired)
+                    } else if let reason = checked.status.reason {
+                        Text(verbatim: reason)
                     } else {
-                        Text("The shared Fedora COPR has no supported build for this host.")
+                        Text("No supported RUWAC package source is available for this host.")
                     }
                     Button("Check Again") {
                         recheckRequired = false
@@ -72,8 +79,12 @@ struct RemotePackagesView: View {
                 active = pending
             }
             Button("Cancel", role: .cancel) { reviewed = nil }
-        } message: { _ in
-            Text("On \(host.login), RUWAC uses the shared zvegelj/apps COPR and this account’s passwordless sudo policy. It keeps existing terminals running.")
+        } message: { pending in
+            if let release = pending.review.debian {
+                Text("On \(host.login), verify the published RUWAC \(release.tag) Debian package and authorize APT to install it. Existing terminals stay open.")
+            } else {
+                Text("On \(host.login), RUWAC uses the shared zvegelj/apps COPR and this account’s passwordless sudo policy. It keeps existing terminals running.")
+            }
         }
         .task(id: active?.id) {
             guard let active else { return }
