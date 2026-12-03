@@ -50,6 +50,8 @@ struct SavedPaneOutputView: View {
     let showsThreads: Bool
     let tabActions: ConnectionTabActions?
     private let terminal: SavedTerminalWorkspace
+    private let openedFromDashboard: Bool
+    @Environment(\.dismiss) private var dismiss
     @State private var fullscreenDestination: SavedTerminalDestination.ID?
 
     init(host: SavedHost, workspace: SavedHostWorkspace, session: RuwacSession, terminal: TerminalSelection,
@@ -59,6 +61,7 @@ struct SavedPaneOutputView: View {
         self.workspace = workspace
         self.showsThreads = showsThreads
         self.tabActions = tabActions
+        self.openedFromDashboard = dashboardSelection != nil
         self.terminal = workspace.terminal(.init(session: session, terminal: terminal), route: initialRoute,
                                            dashboardSelection: dashboardSelection)
     }
@@ -69,6 +72,7 @@ struct SavedPaneOutputView: View {
             SavedTerminalPaneView(host: host, workspace: workspace, session: active.session, terminal: active.terminal,
                                   showsThreads: showsThreads, tabActions: tabActions, memory: memory,
                                   inventory: terminal.inventory, selectTerminal: terminal.select,
+                                  returnToAgents: openedFromDashboard ? { dismiss() } : nil,
                                   fullscreenDestination: $fullscreenDestination)
                 .id(active.id)
         }
@@ -86,6 +90,7 @@ private struct SavedTerminalPaneView: View {
     @Bindable var memory: SavedPaneMemory
     let inventory: SavedTerminalInventory
     let selectTerminal: (SavedTerminalDestination) -> Void
+    let returnToAgents: (() -> Void)?
     @Binding var fullscreenDestination: SavedTerminalDestination.ID?
     private let deliveryJournal = TerminalDeliveryJournal()
 
@@ -150,6 +155,7 @@ private struct SavedTerminalPaneView: View {
     }
 
     private enum FullscreenNavigation {
+        case agents
         case threads
         case window(SavedTerminalDestination)
     }
@@ -369,6 +375,18 @@ private struct SavedTerminalPaneView: View {
     }
 
     @ViewBuilder private func fullscreenTerminalActions(_ perform: @escaping (@escaping () -> Void) -> Void) -> some View {
+        if returnToAgents != nil {
+            Button("Back to Agents", systemImage: "rectangle.grid.2x2") {
+                perform {
+                    guard canChangeConnection else { return }
+                    suspendDictation()
+                    drafting = false
+                    navigationAfterFullscreen = .agents
+                    fullscreen = false
+                }
+            }
+            .disabled(!canChangeConnection)
+        }
         if showsThreads {
             Button("Choose Thread", systemImage: "list.bullet.rectangle") { perform(showThreads) }
                 .disabled(!canPickSession)
@@ -1015,6 +1033,8 @@ private struct SavedTerminalPaneView: View {
         navigationAfterFullscreen = nil
         guard let navigation, tabActive, scenePhase == .active else { return }
         switch navigation {
+        case .agents:
+            returnToAgents?()
         case .threads:
             restoreFullscreenAfterThreads = true
             showingThreads = true

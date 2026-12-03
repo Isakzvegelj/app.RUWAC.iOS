@@ -42,9 +42,13 @@ struct DashboardJob: Decodable, Hashable, Identifiable {
         }
     }
 
-    func matches(_ search: String) -> Bool {
-        search.isEmpty || [provider ?? "", processName, windowName, sessionName, pane].contains {
-            $0.localizedCaseInsensitiveContains(search)
+    func matches(_ search: String, on host: SavedHost) -> Bool {
+        let terms = search.split(whereSeparator: \.isWhitespace)
+        let fields = [provider ?? "", processName, host.name, host.hostname, windowName, sessionName]
+        return terms.allSatisfy { term in
+            fields.contains { $0.localizedCaseInsensitiveContains(term) }
+                || ((terms.count == 1 || term.lowercased().hasPrefix("pane_"))
+                    && pane.localizedCaseInsensitiveContains(term))
         }
     }
 

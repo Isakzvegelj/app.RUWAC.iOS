@@ -42,6 +42,18 @@ struct RemotePackagesView: View {
                         if let release = checked.status.debian {
                             LabeledContent("Debian release", value: release.tag)
                             Text(checked.status.installed ? "Managed by Debian packages" : "RUWAC is missing")
+                            DisclosureGroup("Release Provenance") {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("Source commit")
+                                    Text(verbatim: release.commit)
+                                        .font(.footnote.monospaced())
+                                        .textSelection(.enabled)
+                                    Text("Package SHA-256")
+                                    Text(verbatim: release.digest)
+                                        .font(.footnote.monospaced())
+                                        .textSelection(.enabled)
+                                }
+                            }
                         } else if let updater = checked.status.fedora {
                             LabeledContent("Installed Fedora RPM", value: updater.installed)
                             Text("Managed by the RUWAC package updater")

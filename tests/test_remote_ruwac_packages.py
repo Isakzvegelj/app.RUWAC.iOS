@@ -45,7 +45,8 @@ class PackageContractTests(unittest.TestCase):
         new = PACKAGES.COPR_PROJECT
         requests = []
 
-        def run(args, timeout=120):
+        def run(args, timeout=120, *, env=None):
+            self.assertIsNone(env)
             requests.append(args)
             if args[:4] == ["dnf", "-q", "repolist", "--enabled"]:
                 output = f"fedora Fedora\n{PACKAGES.LEGACY_COPR_REPO} old\n".encode()
@@ -139,14 +140,23 @@ class DebianPackageContractTests(unittest.TestCase):
     def test_install_checks_provenance_and_metadata_before_apt(self):
         executed = []
 
-        def invoke(argv, message, timeout):
+        verification_env = None
+
+        def invoke(argv, message, timeout, *, env=None):
+            nonlocal verification_env
+            if argv[0].endswith('gh'):
+                verification_env = env
+                self.assertEqual(Path(env['GH_CONFIG_DIR']).stat().st_mode & 0o777, 0o700)
             executed.append(argv)
             if argv[0].endswith('dpkg-deb'):
                 field = {'Package': 'ruwac', 'Version': '0.6.1-1', 'Architecture': 'amd64'}[argv[-1]]
                 return subprocess.CompletedProcess(argv, 0, field.encode(), b'')
             return subprocess.CompletedProcess(argv, 0, b'', b'')
 
-        with patch.object(PACKAGES, 'debian_requirements', return_value=None), \
+        secrets = {'GH_TOKEN': 'personal-token', 'GH_HOST': 'unrelated.example',
+                   'GH_CONFIG_DIR': '/account/gh', 'HTTPS_PROXY': 'https://proxy.example'}
+        with patch.dict(PACKAGES.os.environ, secrets), \
+                patch.object(PACKAGES, 'debian_requirements', return_value=None), \
                 patch.object(PACKAGES, 'installed_debian_version', side_effect=[None, None, '0.6.1-1']), \
                 patch.object(PACKAGES, 'default_binary', return_value=None), \
                 patch.object(PACKAGES, 'latest_debian_release', return_value=(self.review, self.name, self.assets)), \
@@ -160,6 +170,11 @@ class DebianPackageContractTests(unittest.TestCase):
         self.assertIn(self.review['commit'], executed[0])
         self.assertIn('refs/tags/v0.6.1', executed[0])
         self.assertIn('--deny-self-hosted-runners', executed[0])
+        self.assertNotIn('GH_TOKEN', verification_env)
+        self.assertNotIn('GH_HOST', verification_env)
+        self.assertNotEqual(verification_env['GH_CONFIG_DIR'], secrets['GH_CONFIG_DIR'])
+        self.assertEqual(verification_env['GH_PROMPT_DISABLED'], '1')
+        self.assertEqual(verification_env['HTTPS_PROXY'], secrets['HTTPS_PROXY'])
         self.assertEqual([argv[-1] for argv in executed[1:4]], ['Package', 'Version', 'Architecture'])
         self.assertEqual(executed[4][:6], ['/usr/bin/sudo', '-n', '--', '/usr/bin/apt-get', '-y', '--no-install-recommends'])
         self.assertEqual(executed[4][-2], 'install')

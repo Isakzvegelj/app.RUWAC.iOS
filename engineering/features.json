@@ -73,5 +73,10 @@
     "behavior": "Persist a bounded and deduplicated local history of sanitized diagnostic summaries",
     "test": "RUWACTests/SupportIncidentsTests.swift",
     "method": "testStoresOnlyRecentUniqueSanitizedSystemReports"
+  },
+  "IOS-NAV-005": {
+    "behavior": "Filter the verified dashboard by provider, machine and session, then return from fullscreen without losing the selected draft",
+    "test": "RUWACUITests/SSHDiscoveryNavigationTests.swift",
+    "method": "testDashboardSearchOpensExactPaneAndReturnsFromFullscreen"
   }
 }

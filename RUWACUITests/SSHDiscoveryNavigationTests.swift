@@ -10,6 +10,39 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testDashboardSearchOpensExactPaneAndReturnsFromFullscreen() throws {
+        let fixture = try Fixture.read()
+        let app = try openSavedHost(fixture: fixture, fingerprint: fixture.fingerprint, username: "dashboard-live")
+        try tapWhenReady(app.buttons["Discover Sessions"])
+        try signIn(app, password: fixture.password)
+        try tapWhenReady(app.buttons["Agents and Panes"])
+
+        let pane = app.buttons["pane_" + String(repeating: "2", count: 32)]
+        let ended = app.buttons["pane_" + String(repeating: "1", count: 32)]
+        XCTAssertTrue(pane.waitForExistence(timeout: 12))
+        XCTAssertTrue(ended.exists)
+        let search = app.searchFields["Provider, machine, session or pane"]
+        try tapWhenReady(search)
+        search.typeText("CoDeX host session")
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: ended)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 12), .completed)
+        try tapWhenReady(pane)
+
+        let output = app.staticTexts["snapshot-output"]
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
+        try tapWhenReady(draft)
+        draft.typeText("keep the exact draft")
+        try tapWhenReady(app.buttons["Fullscreen terminal"])
+        try tapWhenReady(app.buttons["fullscreen-terminal-options"])
+        try tapWhenReady(app.buttons["Back to Agents"])
+        try tapWhenReady(pane)
+        XCTAssertTrue(waitForLabel(output, containing: "SSH running pane output"))
+        XCTAssertEqual(draft.value as? String, "keep the exact draft")
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
+    }
+
+    @MainActor
     func testSwitchHostsKeepsTheReviewedDashboardPaneAndDraft() throws {
         let app = try openDashboardPane(username: "dashboard-tabs", secondHost: true)
         let draft = app.descendants(matching: .any).matching(identifier: "terminal-draft").firstMatch
@@ -386,6 +419,11 @@ final class SSHDiscoveryNavigationTests: XCTestCase {
                                     executable: "ruwac")
         try tapWhenReady(app.buttons["host-ruwac-packages"])
         try signIn(app, password: fixture.password)
+        let provenance = app.buttons["Release Provenance"]
+        try tapWhenReady(provenance)
+        XCTAssertTrue(app.staticTexts[String(repeating: "1", count: 40)].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts[String(repeating: "2", count: 64)].exists)
+        try tapWhenReady(provenance)
         let review = app.buttons["Review Installation"]
         try tapWhenReady(review)
         let message = app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "v0.6.1")).firstMatch

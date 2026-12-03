@@ -89,7 +89,13 @@ struct RuwacProtocolTests {
                 let jobs = try await client.dashboardJobs()
                 #expect(jobs.count == 2)
                 #expect(jobs.map(\.provider) == ["Codex", "Codex"])
-                #expect(jobs.filter { $0.matches("station 1") }.map(\.sessionName) == ["Station 1"])
+                let host = SavedHost(name: "Work machine", hostname: "build.test", username: "tester")
+                #expect(jobs.filter { $0.matches("station 1", on: host) }.map(\.sessionName) == ["Station 1"])
+                #expect(jobs.filter { $0.matches("machine cOdEx 1", on: host) }.map(\.sessionName) == ["Station 1"])
+                #expect(jobs.filter { $0.matches("machine pane_111", on: host) }.map(\.sessionName) == ["Station 0"])
+                #expect(jobs.filter { $0.matches("222", on: host) }.map(\.sessionName) == ["Station 1"])
+                #expect(jobs.filter { $0.matches("build.test unknown", on: host) }.isEmpty)
+                #expect(jobs.allSatisfy { $0.matches(" \t", on: host) })
                 #expect(Set(jobs.map(\.session)).count == 2)
             }
         }

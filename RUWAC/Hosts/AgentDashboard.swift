@@ -30,10 +30,10 @@ struct AgentDashboard: View {
                           return (route, jobs)
                       }) { snapshot, refresh in
             let (route, jobs) = snapshot
-            let visible = jobs.filter { $0.matches(search) }
+            let visible = jobs.filter { $0.matches(search, on: host) }
             List {
                 if visible.isEmpty {
-                    if search.isEmpty {
+                    if search.allSatisfy(\.isWhitespace) {
                         ContentUnavailableView("No Panes", systemImage: "terminal")
                     } else {
                         ContentUnavailableView.search(text: search)
@@ -42,7 +42,7 @@ struct AgentDashboard: View {
                 section("Running agents", rows: visible.filter { $0.provider != nil }, route: route)
                 section("Other panes", rows: visible.filter { $0.provider == nil }, route: route)
             }
-            .searchable(text: $search, prompt: "Agent, session, window or pane")
+            .searchable(text: $search, prompt: "Provider, machine, session or pane")
             .toolbar { Button("Refresh Dashboard", systemImage: "arrow.clockwise", action: refresh) }
         }
         .toolbar {

@@ -109,12 +109,14 @@ def fedora_copr_supported():
         raise RuntimeError('COPR repository availability could not be checked; retry when online') from None
     except (OSError,ValueError):raise RuntimeError('COPR repository availability could not be checked; retry when online') from None
 
-def package_run(args,timeout=120):
-    return subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
+def package_run(args, timeout=120, *, env=None):
+    return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=timeout, env=env)
 
-def require_package_success(args, message, timeout=120):
-    result=package_run(args,timeout)
-    if result.returncode:raise RuntimeError(message)
+def require_package_success(args, message, timeout=120, *, env=None):
+    result = package_run(args, timeout, env=env)
+    if result.returncode:
+        raise RuntimeError(message)
     return result
 
 def copr_setup(existing):
@@ -286,6 +288,22 @@ def latest_debian_release():
     return review, package, assets
 
 
+def verify_package_provenance(archive, bundle, review, directory):
+    verifier = shutil.which('gh')
+    if not verifier:
+        raise RuntimeError('GitHub CLI with attestation verification is required on this host.')
+    configuration = directory / 'verifier-config'
+    configuration.mkdir(mode=0o700)
+    env = {key: value for key, value in os.environ.items()
+           if key not in {'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN',
+                          'GH_HOST', 'GH_REPO', 'GH_DEBUG'}}
+    env.update(GH_CONFIG_DIR=str(configuration), GH_PROMPT_DISABLED='1')
+    require_package_success([verifier, 'attestation', 'verify', str(archive), '--bundle', str(bundle),
+                             '--repo', RELEASE_REPO, '--signer-workflow', RELEASE_WORKFLOW, '--source-ref',
+                             'refs/tags/' + review['tag'], '--source-digest', review['commit'], '--deny-self-hosted-runners'],
+                            'The Debian package failed GitHub provenance verification.', 65, env=env)
+
+
 def debian_package_operation(operation, reviewed, current):
     prerequisite = debian_requirements()
     if prerequisite:
@@ -323,11 +341,7 @@ def debian_package_operation(operation, reviewed, current):
         if checksum != [approval['digest'], name] and checksum != [approval['digest'], '*' + name]:
             raise RuntimeError('The published Debian checksum does not match the reviewed package.')
         archive = directory / name
-        verifier = shutil.which('gh')
-        require_package_success([verifier, 'attestation', 'verify', str(archive), '--bundle', str(directory / (name + '.sigstore.json')),
-                                 '--repo', RELEASE_REPO, '--signer-workflow', RELEASE_WORKFLOW, '--source-ref',
-                                 'refs/tags/' + approval['tag'], '--source-digest', approval['commit'], '--deny-self-hosted-runners'],
-                                'The Debian package failed GitHub provenance verification.', 65)
+        verify_package_provenance(archive, directory / (name + '.sigstore.json'), approval, directory)
         for field, expected in (('Package', 'ruwac'), ('Version', expected_version), ('Architecture', 'amd64')):
             actual = require_package_success(['/usr/bin/dpkg-deb', '--field', str(archive), field],
                                              'Could not verify Debian package metadata.', 12).stdout.decode().strip()
